@@ -183,6 +183,7 @@ void addConnectedClient(ClientTime cl)
 }
 
 #define AUTH_TIMEOUT 5000
+// Must run on the BTstack thread: connectedClientTimer and authedClients are modified there
 void checkConnectedClients()
 {
     unsigned long curtime = millis();
@@ -200,8 +201,7 @@ void checkConnectedClients()
 
                 if (!isBTDeviceARegisteredController((*iter).addr))
                 {
-                    hci_con_handle_t conn_id = (*iter).conn_id;
-                    runOnBtstackThread([conn_id]() { gap_disconnect(conn_id); });
+                    gap_disconnect((*iter).conn_id);
                 }
                 else
                 {
@@ -538,7 +538,9 @@ void ble_setup()
 
         // Set device name
         // Update GAP local name (used by GATT Device Name characteristic)
-        gap_set_local_name(getbleName().c_str());
+        static String localName; // BTstack keeps this pointer, so it must outlive the call
+        localName = getbleName();
+        gap_set_local_name(localName.c_str());
         gap_discoverable_control(1);
 
         gap_set_max_number_peripheral_connections(MAX_CONNECTIONS);
@@ -584,7 +586,7 @@ void ble_loop()
     }
     prevConnectedCount = connectedCount;
 
-    checkConnectedClients();
+    runOnBtstackThread(checkConnectedClients);
     ble_notify();
 }
 
@@ -643,6 +645,9 @@ ConfigValuesPacket buildCurrentConfigValuesPacket()
 
 void ble_notify()
 {
+    // authedClients is modified on the BTstack thread, so iterate a copy taken there
+    std::vector<hci_con_handle_t> clients;
+    runOnBtstackThread([&]() { clients.assign(authedClients.begin(), authedClients.end()); });
 
     // first, pending packets
     BTOasPacket packet;
@@ -668,10 +673,10 @@ void ble_notify()
     if (sendConfigBT)
     {
         sendConfigBT = false;
-        if (authedClients.size() > 0)
+        if (clients.size() > 0)
         {
             ConfigValuesPacket cfgPkt = buildCurrentConfigValuesPacket();
-            for (hci_con_handle_t handle : authedClients)
+            for (hci_con_handle_t handle : clients)
             {
                 packetMover::sendRestPacket(&cfgPkt, handle);
             }
@@ -687,7 +692,7 @@ void ble_notify()
         runNotifications = true;
     }
     prevTime = timeChange;
-    if (runNotifications && authedClients.size() > 0)
+    if (runNotifications && clients.size() > 0)
     {
         uint32_t statusBittset = 0;
         if (getCompressor()->isFrozen())
@@ -723,7 +728,7 @@ void ble_notify()
 
         memcpy(status_characteristic_data, statusPacket.tx(), BTOAS_PACKET_SIZE);
 
-        for (hci_con_handle_t handle : authedClients)
+        for (hci_con_handle_t handle : clients)
         {
             att_server_notify_SAFE(handle, status_characteristic_value_handle, status_characteristic_data, BTOAS_PACKET_SIZE);
             delay(10); // need a delay here or it only sends it to 1 client
