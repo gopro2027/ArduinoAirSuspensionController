@@ -1,5 +1,32 @@
 #include "ble.h"
 #include "esp_bt.h"
+#include <functional>
+
+struct BtstackCall
+{
+    std::function<void()> fn;
+    SemaphoreHandle_t done;
+};
+
+static void btstackCallTrampoline(void *context)
+{
+    BtstackCall *call = (BtstackCall *)context;
+    call->fn();
+    xSemaphoreGive(call->done);
+}
+
+// BTstack is not thread-safe: run fn on its run-loop thread and wait for it (never call from the BTstack thread itself)
+static void runOnBtstackThread(std::function<void()> fn)
+{
+    StaticSemaphore_t doneBuffer;
+    BtstackCall call = {fn, xSemaphoreCreateBinaryStatic(&doneBuffer)};
+    btstack_context_callback_registration_t registration = {};
+    registration.callback = &btstackCallTrampoline;
+    registration.context = &call;
+    btstack_run_loop_execute_on_main_thread(&registration);
+    xSemaphoreTake(call.done, portMAX_DELAY);
+    vSemaphoreDelete(call.done);
+}
 
 #define ble2_new
 #ifdef ble2_new
@@ -173,7 +200,8 @@ void checkConnectedClients()
 
                 if (!isBTDeviceARegisteredController((*iter).addr))
                 {
-                    gap_disconnect((*iter).conn_id);
+                    hci_con_handle_t conn_id = (*iter).conn_id;
+                    runOnBtstackThread([conn_id]() { gap_disconnect(conn_id); });
                 }
                 else
                 {
@@ -502,35 +530,37 @@ void ble_setup()
     esp_err_t pwrScan = esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_SCAN, ESP_PWR_LVL_P9);
     Serial.printf("BLE TX power set err=%d/%d/%d level default=%d adv=%d (7 = +9 dBm)\n", pwrDefault, pwrAdv, pwrScan, esp_ble_tx_power_get(ESP_BLE_PWR_TYPE_DEFAULT), esp_ble_tx_power_get(ESP_BLE_PWR_TYPE_ADV));
 
-    // Initialize ATT Server with our database
-    att_server_init(profile_data, att_read_callback, att_write_callback);
+    runOnBtstackThread([&]() {
+        // Initialize ATT Server with our database
+        att_server_init(profile_data, att_read_callback, att_write_callback);
 
-    att_server_register_packet_handler(hci_event_handler);
+        att_server_register_packet_handler(hci_event_handler);
 
-    // Set device name
-    // Update GAP local name (used by GATT Device Name characteristic)
-    gap_set_local_name(getbleName().c_str());
-    gap_discoverable_control(1);
+        // Set device name
+        // Update GAP local name (used by GATT Device Name characteristic)
+        gap_set_local_name(getbleName().c_str());
+        gap_discoverable_control(1);
 
-    gap_set_max_number_peripheral_connections(MAX_CONNECTIONS);
+        gap_set_max_number_peripheral_connections(MAX_CONNECTIONS);
 
-    l2cap_set_max_le_mtu(ESP_GATT_MAX_MTU_SIZE);
+        l2cap_set_max_le_mtu(ESP_GATT_MAX_MTU_SIZE);
 
-    // Set advertisement parameters
+        // Set advertisement parameters
 
-    uint16_t adv_int_min = 32;
-    uint16_t adv_int_max = 48;
-    uint8_t adv_type = 0;
-    bd_addr_t null_addr;
-    memset(null_addr, 0, 6);
+        uint16_t adv_int_min = 32;
+        uint16_t adv_int_max = 48;
+        uint8_t adv_type = 0;
+        bd_addr_t null_addr;
+        memset(null_addr, 0, 6);
 
-    gap_advertisements_set_params(adv_int_min, adv_int_max, adv_type, 0, null_addr, 0x07, 0x00);
+        gap_advertisements_set_params(adv_int_min, adv_int_max, adv_type, 0, null_addr, 0x07, 0x00);
 
-    generateAdvData(getbleName());
+        generateAdvData(getbleName());
 
-    // Apply adv data
-    gap_advertisements_set_data(adv_data.size(), adv_data.data());
-    gap_advertisements_enable(true);
+        // Apply adv data
+        gap_advertisements_set_data(adv_data.size(), adv_data.data());
+        gap_advertisements_enable(true);
+    });
 
     // Initialize characteristic data
     IdlePacket idlepacket;
@@ -562,15 +592,25 @@ uint8_t att_server_notify_SAFE(hci_con_handle_t con_handle, uint16_t attribute_h
 {
     const unsigned long start = millis();
     const unsigned long timeoutMs = 500;
-    while (!att_server_can_send_packet_now(con_handle))
+    for (;;)
     {
+        uint8_t res = BTSTACK_ACL_BUFFERS_FULL;
+        runOnBtstackThread([&]() {
+            if (att_server_can_send_packet_now(con_handle))
+            {
+                res = att_server_notify(con_handle, attribute_handle, value, value_len);
+            }
+        });
+        if (res != BTSTACK_ACL_BUFFERS_FULL)
+        {
+            return res;
+        }
         if (millis() - start >= timeoutMs)
         {
             return ERROR_CODE_CONNECTION_TIMEOUT;
         }
         delay(5);
     }
-    return att_server_notify(con_handle, attribute_handle, value, value_len);
 }
 
 ConfigValuesPacket buildCurrentConfigValuesPacket()
