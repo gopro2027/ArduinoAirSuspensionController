@@ -9,7 +9,7 @@
 namespace packetMover
 {
 
-#define BTOASPACKETCOUNT 10
+#define BTOASPACKETCOUNT 20 // was: 10; busy clients now keep their packets queued until they disconnect so we bumped it
     struct PacketEntry
     {
         bool taken;
