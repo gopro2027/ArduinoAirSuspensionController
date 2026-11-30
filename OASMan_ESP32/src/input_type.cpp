@@ -11,6 +11,20 @@ void setupADCReadMutex()
     adcReadMutex = xSemaphoreCreateMutex();
 }
 
+// shared I2C bus lock, also used by the IMU driver
+void i2cBusLock()
+{
+    while (xSemaphoreTake(adcReadMutex, 1) != pdTRUE)
+    {
+        delay(1);
+    }
+}
+
+void i2cBusUnlock()
+{
+    xSemaphoreGive(adcReadMutex);
+}
+
 int voltageToESP32AnalogValue5v(float voltage)
 {
     return voltage / 5.0f * 4096.0f;
@@ -115,19 +129,16 @@ int InputType::analogRead()
         }
 #if ADS_MOCK_BYPASS == false
 
-        // ADS A/B failed to init at boot, report 0psi/0% instead of hammering a dead i2c address
-        if ((this->adc == &ADS1115A && !ADS1115A_exists) || (this->adc == &ADS1115B && !ADS1115B_exists))
+        // ADS failed to init at boot, report 0psi/0% instead of hammering a dead i2c address
+        if ((this->adc == &ADS1115A && !ADS1115A_exists) || (this->adc == &ADS1115B && !ADS1115B_exists) || (this->adc == &ADS1115D && !ADS1115D_exists))
         {
             return (int)pressureZeroAnalogValue;
         }
 
         int value = -1;
-        while (xSemaphoreTake(adcReadMutex, 1) != pdTRUE)
-        {
-            delay(1);
-        }
+        i2cBusLock();
         value = AnalogADCToESP32Value(this->adc, this->adc->readADC_SingleEnded(this->pin));
-        xSemaphoreGive(adcReadMutex);
+        i2cBusUnlock();
 
         return value;
 #else

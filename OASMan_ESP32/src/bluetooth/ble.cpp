@@ -1,4 +1,5 @@
 #include "ble.h"
+#include "esp_bt.h"
 
 #define ble2_new
 #ifdef ble2_new
@@ -8,7 +9,7 @@
 namespace packetMover
 {
 
-#define BTOASPACKETCOUNT 10
+#define BTOASPACKETCOUNT 20 // was: 10; busy clients now keep their packets queued until they disconnect so we bumped it
     struct PacketEntry
     {
         bool taken;
@@ -52,6 +53,15 @@ namespace packetMover
         {
             if (packets[i].taken)
             {
+                if (gap_get_connection_type(packets[i].con_handle) == GAP_CONNECTION_INVALID)
+                {
+                    packets[i].taken = false; // client is gone, drop its packet
+                    continue;
+                }
+                if (!att_server_can_send_packet_now(packets[i].con_handle))
+                {
+                    continue; // client busy, leave it queued so it doesn't block other clients
+                }
                 packets[i].taken = false;
                 con_handle = packets[i].con_handle;
                 memcpy(copyTo, &packets[i].packet, BTOAS_PACKET_SIZE);
@@ -495,6 +505,12 @@ void ble_setup()
 {
     packetMover::setupRestSemaphore();
 
+    // raise BLE TX power from the +3 dBm default to +9 dBm max; BTstack is already up here so the STATE event is missed
+    esp_err_t pwrDefault = esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_DEFAULT, ESP_PWR_LVL_P9);
+    esp_err_t pwrAdv = esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_ADV, ESP_PWR_LVL_P9);
+    esp_err_t pwrScan = esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_SCAN, ESP_PWR_LVL_P9);
+    Serial.printf("BLE TX power set err=%d/%d/%d level default=%d adv=%d (7 = +9 dBm)\n", pwrDefault, pwrAdv, pwrScan, esp_ble_tx_power_get(ESP_BLE_PWR_TYPE_DEFAULT), esp_ble_tx_power_get(ESP_BLE_PWR_TYPE_ADV));
+
     // Initialize ATT Server with our database
     att_server_init(profile_data, att_read_callback, att_write_callback);
 
@@ -583,6 +599,8 @@ ConfigValuesPacket buildCurrentConfigValuesPacket()
         configFlagsBits |= (1 << ConfigFlagsBit::CONFIG_SAFETY_MODE);
     if (getsensorlessLeveling())
         configFlagsBits |= (1 << ConfigFlagsBit::CONFIG_SENSORLESS_LEVELING);
+    if (getebrakeConnected())
+        configFlagsBits |= (1 << ConfigFlagsBit::CONFIG_EBRAKE_CONNECTED);
 
     AuxillaryOutputModePayload auxillaryOutputConfig;
     auxillaryOutputConfig.mode = (AuxillaryOutputMode)getauxillaryOutputMode();
@@ -605,8 +623,8 @@ void ble_notify()
         memcpy(rest_characteristic_data, packet.tx(), BTOAS_PACKET_SIZE);
         uint8_t res = att_server_notify_SAFE(rest_con_handle, rest_characteristic_value_handle, rest_characteristic_data, BTOAS_PACKET_SIZE);
         if (res == ERROR_CODE_CONNECTION_TIMEOUT) {
-            //Serial.println("Connection timeout, dropping packets for this connection!");
-            packetMover::clearPacketsForHandle(rest_con_handle); // clear here so it doesn't get stuck waiting 500ms for every packet in att_server_notify_SAFE
+            packetMover::sendRestPacket(&packet, rest_con_handle); // retry next loop (was: clearPacketsForHandle, which lost the auth reply)
+            break;
         } else if (res == ERROR_CODE_SUCCESS) {
             //Serial.println("Sent rest packet!");
         } else {
@@ -653,7 +671,7 @@ void ble_notify()
         {
             statusBittset = statusBittset | (1 << StatusPacketBittset::ACC_STATUS_ON);
         }
-        if (isEBrakeOn())
+        if (getebrakeConnected() && isEBrakeOn())
         {
             statusBittset = statusBittset | (1 << StatusPacketBittset::EBRAKE_STATUS_ON);
         }
@@ -670,7 +688,7 @@ void ble_notify()
             statusBittset = statusBittset | (1 << StatusPacketBittset::CLOCK);
         }
 
-        StatusPacket statusPacket(getWheel(WHEEL_FRONT_PASSENGER)->getSelectedInputValue(), getWheel(WHEEL_REAR_PASSENGER)->getSelectedInputValue(), getWheel(WHEEL_FRONT_DRIVER)->getSelectedInputValue(), getWheel(WHEEL_REAR_DRIVER)->getSelectedInputValue(), getCompressor()->getTankPressure(), statusBittset, AIPercentage);
+        StatusPacket statusPacket(getWheel(WHEEL_FRONT_PASSENGER)->getSelectedInputValue(), getWheel(WHEEL_REAR_PASSENGER)->getSelectedInputValue(), getWheel(WHEEL_FRONT_DRIVER)->getSelectedInputValue(), getWheel(WHEEL_REAR_DRIVER)->getSelectedInputValue(), getCompressor()->getTankPressure(), statusBittset, AIPercentage, getBatteryMilliVolts());
 
         memcpy(status_characteristic_data, statusPacket.tx(), BTOAS_PACKET_SIZE);
 
@@ -767,6 +785,7 @@ void runReceivedPacket(hci_con_handle_t con_handle, BTOasPacket *packet)
 #endif
             setheightSensorMode((flags & (1 << ConfigFlagsBit::CONFIG_HEIGHT_SENSOR_MODE)) != 0);
             setsafetyMode((flags & (1 << ConfigFlagsBit::CONFIG_SAFETY_MODE)) != 0);
+            setebrakeConnected((flags & (1 << ConfigFlagsBit::CONFIG_EBRAKE_CONNECTED)) != 0);
             saveAuxillaryOutputPreference(*recpkt->_auxillaryOutputConfig());
 
 

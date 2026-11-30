@@ -97,6 +97,7 @@ void scale_img(lv_obj_t *obj, lv_image_dsc_t img) {
 int currentPressures[5];
 uint32_t statusBittset = 0;
 uint8_t AIPercentage = 0;
+uint16_t manifoldBatteryMilliVolts = 0;
 int profilePressures[5][4];
 bool profileUpdated = false;
 int currentPreset = -1;
@@ -270,9 +271,13 @@ void closeValves()
 #pragma endregion
 
 #pragma region driveLock
+bool isEbrakeConnected()
+{
+    return (*util_configValues._configFlagsBits() & (1 << ConfigFlagsBit::CONFIG_EBRAKE_CONNECTED)) != 0;
+}
 bool isDriveLockActive()
 {
-    if (getdisableControlDriving())
+    if (getdisableControlDriving() && isEbrakeConnected())
     {
         return (statusBittset & (1 << StatusPacketBittset::EBRAKE_STATUS_ON)) == 0;
     }
