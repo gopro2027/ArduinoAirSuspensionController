@@ -46,7 +46,7 @@ void ebrakeWireLoop();
 bool isEBrakeOn();
 void notifyKeepAlive();
 bool isVehicleOn();
-bool isVehicleStationary();
+bool isVehicleInAStableState();
 bool isVehicleDefinitelyParked(bool requireBothCarOffAndEbrake);
 bool isVehicleOffFor(unsigned long ms);
 bool isEBrakeOnFor(unsigned long ms);

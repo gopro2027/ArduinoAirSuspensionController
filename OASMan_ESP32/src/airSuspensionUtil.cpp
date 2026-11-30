@@ -244,7 +244,7 @@ static GpsMotionState getGPSMotionState() {
 }
 
 // Not moving (or barely moving). Checks the most accurate source available: GPS -> IMU -> acc/ebrake. This should NOT be used when we need 100% certainty that the vehicle is parked.
-bool isVehicleStationary() {
+bool isVehicleInAStableState() {
 
     // When the GPS is working, we trust the accuracy of this the most in regards to whether the vehicle is at a safe state to execute slightly unsafe functions.
     GpsMotionState gps = getGPSMotionState();
@@ -353,10 +353,10 @@ bool tryAirOutOnShutoff()
     {
         return true;
     }
-    // The first call to isVehicleStationary is mostly redundant and mostly only acts as an additional safety check on the boards with more safety support like the v5.
+    // The first call to isVehicleInAStableState is mostly redundant and mostly only acts as an additional safety check on the boards with more safety support like the v5.
     // This mostly is reliant on the second isVehicleDefinitelyParked(true) which verifies that both the car is off and ebrake is pulled for a few seconds.
     // So this feature (shutdown on air out) is only really intended to work on v4+ boards, since v3 doesn't have ebrake input and v2 doesn't have acc wire input.
-    if (isVehicleStationary() && isVehicleDefinitelyParked(true))
+    if (isVehicleInAStableState() && isVehicleDefinitelyParked(true))
     {
         loadProfileAirUp(0); // packet 0 should be the lowest setting!
         return true;

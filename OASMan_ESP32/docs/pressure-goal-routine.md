@@ -69,7 +69,7 @@ Load preset → initPressureGoal(target) per corner → flag set → wheel task 
 - `onlyAirUp` (used by maintain's anti-leak tier) forbids venting anywhere in the routine — an overshoot is
   accepted rather than corrected downward.
 - Maintain (pressure or height) has two tiers in `Wheel::maintainPressure()`: a deviation of
-  `MAINTAIN_STABLE_THRESHOLD_*` either way is corrected once `isVehicleStationary()` has held for
+  `MAINTAIN_STABLE_THRESHOLD_*` either way is corrected once `isVehicleInAStableState()` has held for
   `SENSORLESS_LEVEL_PARKED_DWELL_MS` and the reading is stable; a drop of `ANTI_LEAK_THRESHOLD_*`
   held for `ANTI_LEAK_CONFIRM_MS` airs up immediately (`onlyAirUp`), even while driving.
 - Maintain's target is `directlySetPressure`, captured by `Wheel::pressureCaptureBaseline()` only from a
