@@ -12,6 +12,7 @@
 #include <FastLED.h>
 #include "board_version.h"
 #include "components/motion_detect.h"
+#include "components/gps.h"
 
 extern InputType *pressureInputs[5];
 extern Manifold *manifold;
@@ -45,7 +46,7 @@ void ebrakeWireLoop();
 bool isEBrakeOn();
 void notifyKeepAlive();
 bool isVehicleOn();
-bool isVehicleStationary();
+bool isVehicleInAStableState();
 bool isVehicleDefinitelyParked(bool requireBothCarOffAndEbrake);
 bool isVehicleOffFor(unsigned long ms);
 bool isEBrakeOnFor(unsigned long ms);

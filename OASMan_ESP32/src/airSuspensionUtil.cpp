@@ -94,6 +94,7 @@ void setupManifold()
 {
     initializeADS();
     motionDetectInit(); // optional IMU, ignored if not found
+    gpsInit();          // v5 onboard GPS, ignored until it sends valid NMEA
 
 #if SIX_VALVE_MANIFOLD == false
 
@@ -210,15 +211,6 @@ bool isEBrakeOnFor(unsigned long ms)
 
 #pragma region speed_detection
 
-// TODO: Implement GPS functionality
-bool gps_exists = false;
-int getVehicleSpeed() {
-    return 0;
-}
-bool isGPSCurrentlyAccurate() { // this will error on the side of caution, so we can always be sure our gps readings are accurate/safe
-    return true;
-}
-
 #define GPS_STOPPED_DWELL_MS 5000   // gps must read <= 1mph this long to count as stopped
 #define ACC_OFF_PARKED_DWELL_MS 3000 // must stay under AIR_OUT_AFTER_SHUTDOWN_MS or fall on shutdown never sees the car as off
 #define EBRAKE_PARKED_DWELL_MS 5000
@@ -233,11 +225,11 @@ enum GpsMotionState
 // good gps fix: > 3mph is moving, <= 1mph for GPS_STOPPED_DWELL_MS is stopped
 static GpsMotionState getGPSMotionState() {
     static unsigned long gpsStoppedSince = 0;
-    if (!gps_exists || !isGPSCurrentlyAccurate()) {
+    if (!gpsExists() || !gpsHasAccurateFix()) {
         gpsStoppedSince = 0;
         return GPS_MOTION_UNKNOWN;
     }
-    int speed = getVehicleSpeed();
+    int speed = gpsGetSpeedMph();
     if (speed > 3) {
         gpsStoppedSince = 0;
         return GPS_MOTION_MOVING;
@@ -252,7 +244,7 @@ static GpsMotionState getGPSMotionState() {
 }
 
 // Not moving (or barely moving). Checks the most accurate source available: GPS -> IMU -> acc/ebrake. This should NOT be used when we need 100% certainty that the vehicle is parked.
-bool isVehicleStationary() {
+bool isVehicleInAStableState() {
 
     // When the GPS is working, we trust the accuracy of this the most in regards to whether the vehicle is at a safe state to execute slightly unsafe functions.
     GpsMotionState gps = getGPSMotionState();
@@ -361,10 +353,10 @@ bool tryAirOutOnShutoff()
     {
         return true;
     }
-    // The first call to isVehicleStationary is mostly redundant and mostly only acts as an additional safety check on the boards with more safety support like the v5.
+    // The first call to isVehicleInAStableState is mostly redundant and mostly only acts as an additional safety check on the boards with more safety support like the v5.
     // This mostly is reliant on the second isVehicleDefinitelyParked(true) which verifies that both the car is off and ebrake is pulled for a few seconds.
     // So this feature (shutdown on air out) is only really intended to work on v4+ boards, since v3 doesn't have ebrake input and v2 doesn't have acc wire input.
-    if (isVehicleStationary() && isVehicleDefinitelyParked(true))
+    if (isVehicleInAStableState() && isVehicleDefinitelyParked(true))
     {
         loadProfileAirUp(0); // packet 0 should be the lowest setting!
         return true;
