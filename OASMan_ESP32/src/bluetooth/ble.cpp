@@ -53,6 +53,15 @@ namespace packetMover
         {
             if (packets[i].taken)
             {
+                if (gap_get_connection_type(packets[i].con_handle) == GAP_CONNECTION_INVALID)
+                {
+                    packets[i].taken = false; // client is gone, drop its packet
+                    continue;
+                }
+                if (!att_server_can_send_packet_now(packets[i].con_handle))
+                {
+                    continue; // client busy, leave it queued so it doesn't block other clients
+                }
                 packets[i].taken = false;
                 con_handle = packets[i].con_handle;
                 memcpy(copyTo, &packets[i].packet, BTOAS_PACKET_SIZE);
@@ -614,8 +623,8 @@ void ble_notify()
         memcpy(rest_characteristic_data, packet.tx(), BTOAS_PACKET_SIZE);
         uint8_t res = att_server_notify_SAFE(rest_con_handle, rest_characteristic_value_handle, rest_characteristic_data, BTOAS_PACKET_SIZE);
         if (res == ERROR_CODE_CONNECTION_TIMEOUT) {
-            //Serial.println("Connection timeout, dropping packets for this connection!");
-            packetMover::clearPacketsForHandle(rest_con_handle); // clear here so it doesn't get stuck waiting 500ms for every packet in att_server_notify_SAFE
+            packetMover::sendRestPacket(&packet, rest_con_handle); // retry next loop (was: clearPacketsForHandle, which lost the auth reply)
+            break;
         } else if (res == ERROR_CODE_SUCCESS) {
             //Serial.println("Sent rest packet!");
         } else {
