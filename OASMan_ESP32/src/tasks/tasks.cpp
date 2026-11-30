@@ -105,7 +105,8 @@ void task_motion(void *parameters)
 {
     for (;;)
     {
-        motionDetectLoop();
+        motionDetectLoop(); // returns right away without an IMU
+        gpsLoop();          // does nothing on boards without GPS
         delay(33); // ~30Hz
     }
 }
@@ -188,12 +189,12 @@ void setup_tasks()
         1000,
         NULL);
 
-    // IMU moving/parked detection Task, only if an IMU was found at boot
-    if (motionImuPresent())
+    // IMU + GPS moving/parked detection Task, only if an IMU was found at boot or the board has GPS
+    if (motionImuPresent() || gpsSupported())
     {
         xTaskCreate(
             task_motion,
-            "Motion IMU",
+            "Motion IMU GPS",
             512 * 4,
             NULL,
             1000,
