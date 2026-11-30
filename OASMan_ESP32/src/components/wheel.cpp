@@ -8,7 +8,7 @@ std::atomic<bool> flagAbortPressureGoalRoutine[NUM_WHEEL_THREADS]; // set when a
 void wheelThreadLock();
 void wheelThreadUnlock();
 
-extern bool isVehicleStationary(); // defined in airSuspensionUtil.cpp
+extern bool isVehicleInAStableState(); // defined in airSuspensionUtil.cpp
 extern bool isAnyWheelActive();            // defined in airSuspensionUtil.cpp
 
 int getMinValveOpenPSI()
@@ -688,7 +688,7 @@ void Wheel::maintainSettledBaseline(bool heightMode, int minActivation, float cu
 
 void Wheel::trackParked()
 {
-    if (!isVehicleStationary())
+    if (!isVehicleInAStableState())
     {
         this->slParkedSince = millis(); // not parked -> restart the parked dwell clock
     }
@@ -712,7 +712,7 @@ void Wheel::heightsensorlessLevelling() {
         float current = this->getSelectedInputValue();
 
         // Two independent gates must BOTH be satisfied before acting:
-        //  1. Stable for adjustments: isVehicleStationary() (GPS/IMU, else all-wheels-stable)
+        //  1. Stable for adjustments: isVehicleInAStableState() (GPS/IMU, else all-wheels-stable)
         //     continuously for SENSORLESS_LEVEL_PARKED_DWELL_MS.
         //  2. Pressure stable: the reading has stayed within the band for SENSORLESS_LEVEL_PRESSURE_STABLE_MS.
         // Pressure is only readable with valves closed and no fill routine running.

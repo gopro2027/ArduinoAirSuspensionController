@@ -37,7 +37,7 @@ static void runOnBtstackThread(std::function<void()> fn)
 namespace packetMover
 {
 
-#define BTOASPACKETCOUNT 10
+#define BTOASPACKETCOUNT 20 // was: 10; busy clients now keep their packets queued until they disconnect so we bumped it
     struct PacketEntry
     {
         bool taken;
@@ -53,6 +53,15 @@ namespace packetMover
         {
             if (packets[i].taken)
             {
+                if (gap_get_connection_type(packets[i].con_handle) == GAP_CONNECTION_INVALID)
+                {
+                    packets[i].taken = false; // client is gone, drop its packet
+                    continue;
+                }
+                if (!att_server_can_send_packet_now(packets[i].con_handle))
+                {
+                    continue; // client busy, leave it queued so it doesn't block other clients
+                }
                 return &packets[i];
             }
         }
@@ -575,7 +584,6 @@ ConfigValuesPacket buildCurrentConfigValuesPacket()
 }
 
 #define REST_MIN_SPACING_MS 80       // was delay(40) before + delay(40) after each REST packet
-#define NOTIFY_BLOCKED_TIMEOUT_MS 500 // was att_server_notify_SAFE's can-send timeout
 
 static std::vector<hci_con_handle_t> statusPendingClients;
 
@@ -583,30 +591,16 @@ static std::vector<hci_con_handle_t> statusPendingClients;
 static void sendOneNotification()
 {
     static unsigned long lastRestSentMs = 0;
-    static unsigned long restBlockedSince = 0;
     unsigned long now = millis();
 
     packetMover::PacketEntry *entry = packetMover::peekNextPacket();
     if (entry != nullptr && now - lastRestSentMs >= REST_MIN_SPACING_MS)
     {
-        if (att_server_can_send_packet_now(entry->con_handle))
-        {
-            memcpy(rest_characteristic_data, entry->packet.tx(), BTOAS_PACKET_SIZE);
-            att_server_notify(entry->con_handle, rest_characteristic_value_handle, rest_characteristic_data, BTOAS_PACKET_SIZE);
-            entry->taken = false;
-            lastRestSentMs = now;
-            restBlockedSince = 0;
-            return;
-        }
-        if (restBlockedSince == 0)
-        {
-            restBlockedSince = now;
-        }
-        else if (now - restBlockedSince >= NOTIFY_BLOCKED_TIMEOUT_MS)
-        {
-            packetMover::clearPacketsForHandle(entry->con_handle); // drop this connection's backlog instead of stalling everyone
-            restBlockedSince = 0;
-        }
+        memcpy(rest_characteristic_data, entry->packet.tx(), BTOAS_PACKET_SIZE);
+        att_server_notify(entry->con_handle, rest_characteristic_value_handle, rest_characteristic_data, BTOAS_PACKET_SIZE);
+        entry->taken = false;
+        lastRestSentMs = now;
+        return;
     }
 
     for (auto it = statusPendingClients.begin(); it != statusPendingClients.end(); ++it)

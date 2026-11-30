@@ -172,6 +172,9 @@ Wiring for 6 valve manifold on the boards valve connector. This will be the same
 #define HW_VERSION_PIN 39                                            // D39/VN, board revision divider, see board_version.cpp
 #define BATTERY_VOLTAGE_PIN 36                                       // D36/VP, vehicle 12v sense
 #define BATTERY_VOLTAGE_DIVIDER_RATIO (62.0f / 532.0f)               // R139 470k / R140 62k
+#define GPS_RX_PIN 32                                                // D32, ESP32 receives from U22 ATGM332D TXD
+#define GPS_TX_PIN 4                                                 // D4, ESP32 transmits to U22 ATGM332D RXD
+#define GPS_BAUD 9600                                                // ATGM332D factory default NMEA baud
 #else
 #define pressureSensorInput4 new InputType(32, INPUT)                // D32/A0, pressure sensor        Default: pressureInputTank
 #endif
