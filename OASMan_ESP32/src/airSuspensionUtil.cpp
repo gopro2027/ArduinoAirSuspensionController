@@ -94,6 +94,7 @@ void setupManifold()
 {
     initializeADS();
     motionDetectInit(); // optional IMU, ignored if not found
+    gpsInit();          // v5 onboard GPS, ignored until it sends valid NMEA
 
 #if SIX_VALVE_MANIFOLD == false
 
@@ -210,15 +211,6 @@ bool isEBrakeOnFor(unsigned long ms)
 
 #pragma region speed_detection
 
-// TODO: Implement GPS functionality
-bool gps_exists = false;
-int getVehicleSpeed() {
-    return 0;
-}
-bool isGPSCurrentlyAccurate() { // this will error on the side of caution, so we can always be sure our gps readings are accurate/safe
-    return true;
-}
-
 #define GPS_STOPPED_DWELL_MS 5000   // gps must read <= 1mph this long to count as stopped
 #define ACC_OFF_PARKED_DWELL_MS 3000 // must stay under AIR_OUT_AFTER_SHUTDOWN_MS or fall on shutdown never sees the car as off
 #define EBRAKE_PARKED_DWELL_MS 5000
@@ -233,11 +225,11 @@ enum GpsMotionState
 // good gps fix: > 3mph is moving, <= 1mph for GPS_STOPPED_DWELL_MS is stopped
 static GpsMotionState getGPSMotionState() {
     static unsigned long gpsStoppedSince = 0;
-    if (!gps_exists || !isGPSCurrentlyAccurate()) {
+    if (!gpsExists() || !gpsHasAccurateFix()) {
         gpsStoppedSince = 0;
         return GPS_MOTION_UNKNOWN;
     }
-    int speed = getVehicleSpeed();
+    int speed = gpsGetSpeedMph();
     if (speed > 3) {
         gpsStoppedSince = 0;
         return GPS_MOTION_MOVING;

@@ -12,6 +12,7 @@
 #include <FastLED.h>
 #include "board_version.h"
 #include "components/motion_detect.h"
+#include "components/gps.h"
 
 extern InputType *pressureInputs[5];
 extern Manifold *manifold;
