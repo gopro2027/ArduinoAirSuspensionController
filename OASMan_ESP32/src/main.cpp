@@ -14,34 +14,12 @@
 #include <otarollback.h>
 
 #include <SPIFFS.h>
-#include <esp_core_dump.h>
-
-// Last crash saved in the coredump flash partition; stays until the next crash overwrites it
-static void printSavedCoreDump()
-{
-    esp_core_dump_summary_t summary;
-    if (esp_core_dump_get_summary(&summary) != ESP_OK)
-    {
-        Serial.println("No saved core dump");
-        return;
-    }
-    Serial.printf("Saved core dump: task %s, PC 0x%08x, cause %u, vaddr 0x%08x, app ELF sha %s\n",
-                  summary.exc_task, summary.exc_pc, summary.ex_info.exc_cause, summary.ex_info.exc_vaddr, (char *)summary.app_elf_sha256);
-    Serial.printf("Core dump backtrace%s:", summary.exc_bt_info.corrupted ? " (corrupted)" : "");
-    for (uint32_t i = 0; i < summary.exc_bt_info.depth && i < 16; i++)
-    {
-        Serial.printf(" 0x%08x", summary.exc_bt_info.bt[i]);
-    }
-    Serial.println();
-}
 
 // #define FORCE_UPDATE_TEST
 void setup()
 {
     Serial.begin(SERIAL_BAUD_RATE);
     Serial.println(F("Startup!"));
-    Serial.printf("Reset reason: %d\n", esp_reset_reason()); // 1=POWERON 3=SW 4=PANIC 5=INT_WDT 6=TASK_WDT 7=WDT 9=BROWNOUT
-    printSavedCoreDump();
 
     SPIFFS.begin(true);
 
