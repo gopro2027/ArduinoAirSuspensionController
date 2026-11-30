@@ -1086,14 +1086,29 @@ struct BTDeviceMac
 #define MAX_ALLOWED_BLUETOOTH_DEVICES 20
 static BTDeviceMac allowedBluetoothDevices[MAX_ALLOWED_BLUETOOTH_DEVICES];
 
+// allowedBluetoothDevices is used from both the bp32 task and the BTstack thread; recursive since check->add and clear->load nest
+// Currently this is only for allowed bluetooth devices access but in the future could potentially be used for other cross thread access inside bp32.cpp
+static SemaphoreHandle_t allowedDevicesMutex()
+{
+    static SemaphoreHandle_t mutex = xSemaphoreCreateRecursiveMutex();
+    return mutex;
+}
+struct AllowedDevicesLock
+{
+    AllowedDevicesLock() { xSemaphoreTakeRecursive(allowedDevicesMutex(), portMAX_DELAY); }
+    ~AllowedDevicesLock() { xSemaphoreGiveRecursive(allowedDevicesMutex()); }
+};
+
 #define BLUETOOTH_SAVED_DEVICES_FILE "/allowed_bt_devices.dat"
 void clearAllowedBluetoothDevices()
 {
+    AllowedDevicesLock lock;
     deleteFile(BLUETOOTH_SAVED_DEVICES_FILE);
     loadAllowedBluetoothDevices();
 }
 void loadAllowedBluetoothDevices()
 {
+    AllowedDevicesLock lock;
     Serial.println("Loading allowed Bluetooth devices...");
     memset(allowedBluetoothDevices, 0, sizeof(allowedBluetoothDevices));
     readBytes(BLUETOOTH_SAVED_DEVICES_FILE, allowedBluetoothDevices, sizeof(allowedBluetoothDevices));
@@ -1101,6 +1116,7 @@ void loadAllowedBluetoothDevices()
 
 void addAllowedBluetoothDevice(const uint8_t *addr)
 {
+    AllowedDevicesLock lock;
     bool written = false;
     for (int i = 0; i < MAX_ALLOWED_BLUETOOTH_DEVICES; i++)
     {
@@ -1125,6 +1141,7 @@ void addAllowedBluetoothDevice(const uint8_t *addr)
 
 bool isBTDeviceARegisteredController(const uint8_t *addr)
 {
+    AllowedDevicesLock lock;
     for (int i = 0; i < MAX_ALLOWED_BLUETOOTH_DEVICES; i++)
     {
         if (memcmp(allowedBluetoothDevices[i].addr, addr, 6) == 0)
@@ -1138,6 +1155,7 @@ bool isBTDeviceARegisteredController(const uint8_t *addr)
 bool areNewConnectionsAllowed = false;
 bool checkAndAllowBluetoothDevice(const uint8_t *addr)
 {
+    AllowedDevicesLock lock;
     for (int i = 0; i < MAX_ALLOWED_BLUETOOTH_DEVICES; i++)
     {
         if (memcmp(allowedBluetoothDevices[i].addr, addr, 6) == 0)
