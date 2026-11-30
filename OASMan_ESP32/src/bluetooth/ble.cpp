@@ -33,6 +33,7 @@ static void runOnBtstackThread(std::function<void()> fn)
 
 #pragma region bluetooth packet mover util
 
+// Only used on the BTstack thread (runReceivedPacket, auth reply, blePumpTick), so no lock
 namespace packetMover
 {
 
@@ -44,55 +45,21 @@ namespace packetMover
         BTOasPacket packet;
     };
     PacketEntry packets[BTOASPACKETCOUNT];
-    static SemaphoreHandle_t restMutex;
-    void setupRestSemaphore()
-    {
-        restMutex = xSemaphoreCreateMutex();
-        memset(packets, 0, sizeof(packets));
-    }
-    void waitRestSemaphore()
-    {
-        while (xSemaphoreTake(restMutex, 1) != pdTRUE)
-        {
-            delay(1);
-        }
-    }
-    void giveRestSemaphore()
-    {
-        xSemaphoreGive(restMutex);
-    }
 
-    void clearPackets()
+    // Next queued packet, left in the queue; clear ->taken once it has been sent
+    PacketEntry *peekNextPacket()
     {
-        waitRestSemaphore();
-        for (int i = 0; i < BTOASPACKETCOUNT; i++)
-        {
-            packets[i].taken = false;
-        }
-        giveRestSemaphore();
-    }
-
-    bool getBTRestPacketToSend(BTOasPacket *copyTo, hci_con_handle_t &con_handle)
-    {
-        bool ret = false;
-        waitRestSemaphore();
         for (int i = 0; i < BTOASPACKETCOUNT; i++)
         {
             if (packets[i].taken)
             {
-                packets[i].taken = false;
-                con_handle = packets[i].con_handle;
-                memcpy(copyTo, &packets[i].packet, BTOAS_PACKET_SIZE);
-                ret = true;
-                break;
+                return &packets[i];
             }
         }
-        giveRestSemaphore();
-        return ret;
+        return nullptr;
     }
     void sendRestPacket(BTOasPacket *packet, hci_con_handle_t con_handle)
     {
-        waitRestSemaphore();
         for (int i = 0; i < BTOASPACKETCOUNT; i++)
         {
             if (!packets[i].taken)
@@ -103,12 +70,10 @@ namespace packetMover
                 break;
             }
         }
-        giveRestSemaphore();
     }
 
     void clearPacketsForHandle(hci_con_handle_t con_handle)
     {
-        waitRestSemaphore();
         for (int i = 0; i < BTOASPACKETCOUNT; i++)
         {
             if (packets[i].taken && packets[i].con_handle == con_handle)
@@ -116,7 +81,6 @@ namespace packetMover
                 packets[i].taken = false;
             }
         }
-        giveRestSemaphore();
     }
 
 };
@@ -125,7 +89,9 @@ namespace packetMover
 
 // Based on this file: https://github.com/mo-thunderz/Esp32BlePart2/blob/main/Arduino/BLE_server_2characteristics/BLE_server_2characteristics.ino
 
-void ble_notify();
+#define BLE_PUMP_TICK_MS 10 // one notification per tick at most (was delay(10) between status notifies)
+static void blePumpTick(btstack_timer_source_t *timer);
+static btstack_timer_source_t blePumpTimer;
 
 // Service and characteristic handles
 const static uint16_t status_characteristic_value_handle = ATT_CHARACTERISTIC_66fda100_8972_4ec7_971c_3fd30b3072ac_01_VALUE_HANDLE;
@@ -523,8 +489,6 @@ void generateAdvData(String name)
 
 void ble_setup()
 {
-    packetMover::setupRestSemaphore();
-
     // raise BLE TX power from the +3 dBm default to +9 dBm max; BTstack is already up here so the STATE event is missed
     esp_err_t pwrDefault = esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_DEFAULT, ESP_PWR_LVL_P9);
     esp_err_t pwrAdv = esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_ADV, ESP_PWR_LVL_P9);
@@ -570,50 +534,16 @@ void ble_setup()
         // Apply adv data
         gap_advertisements_set_data(adv_data.size(), adv_data.data());
         gap_advertisements_enable(true);
+
+        // Start the send pump; from here on all BLE traffic runs on this thread
+        btstack_run_loop_set_timer_handler(&blePumpTimer, &blePumpTick);
+        btstack_run_loop_set_timer(&blePumpTimer, BLE_PUMP_TICK_MS);
+        btstack_run_loop_add_timer(&blePumpTimer);
     });
 
     Serial.print("Broadcast started, name:");
     Serial.println(getbleName().c_str());
     Serial.println("Waiting a client connection to notify...");
-}
-
-void ble_loop()
-{
-    static int prevConnectedCount = -1;
-    int connectedCount = getBLEConnectedClientCount();
-    if (connectedCount != prevConnectedCount)
-    {
-        Serial.printf("connectedCount: %d\n", connectedCount);
-    }
-    prevConnectedCount = connectedCount;
-
-    runOnBtstackThread(checkConnectedClients);
-    ble_notify();
-}
-
-uint8_t att_server_notify_SAFE(hci_con_handle_t con_handle, uint16_t attribute_handle, const uint8_t *value, uint16_t value_len)
-{
-    const unsigned long start = millis();
-    const unsigned long timeoutMs = 500;
-    for (;;)
-    {
-        uint8_t res = BTSTACK_ACL_BUFFERS_FULL;
-        runOnBtstackThread([&]() {
-            if (att_server_can_send_packet_now(con_handle))
-            {
-                res = att_server_notify(con_handle, attribute_handle, value, value_len);
-            }
-        });
-        if (res != BTSTACK_ACL_BUFFERS_FULL)
-        {
-            return res;
-        }
-        if (millis() - start >= timeoutMs)
-        {
-            return ERROR_CODE_CONNECTION_TIMEOUT;
-        }
-        delay(5);
-    }
 }
 
 ConfigValuesPacket buildCurrentConfigValuesPacket()
@@ -644,40 +574,73 @@ ConfigValuesPacket buildCurrentConfigValuesPacket()
     return ConfigValuesPacket(false, getbagMaxPressure(), getsystemShutoffTimeM(), getcompressorOnPSI(), getcompressorOffPSI(), getpressureSensorMax(), getrfButtonAPreset(), getrfButtonBPreset(), getrfButtonCPreset(), getrfButtonDPreset(), getAirUpBagStretchTriggerBelowPressure(), getAirUpBagStretchPressure(), getcompressorCrankOffset(), configFlagsBits, auxillaryOutputConfig);
 }
 
-void ble_notify()
-{
-    // authedClients is modified on the BTstack thread, so iterate a copy taken there
-    std::vector<hci_con_handle_t> clients;
-    runOnBtstackThread([&]() { clients.assign(authedClients.begin(), authedClients.end()); });
+#define REST_MIN_SPACING_MS 80       // was delay(40) before + delay(40) after each REST packet
+#define NOTIFY_BLOCKED_TIMEOUT_MS 500 // was att_server_notify_SAFE's can-send timeout
 
-    // first, pending packets
-    BTOasPacket packet;
-    hci_con_handle_t rest_con_handle;
-    while (packetMover::getBTRestPacketToSend(&packet, rest_con_handle))
+static std::vector<hci_con_handle_t> statusPendingClients;
+
+// Send at most one notification: a queued REST packet first, else the latest status to one client
+static void sendOneNotification()
+{
+    static unsigned long lastRestSentMs = 0;
+    static unsigned long restBlockedSince = 0;
+    unsigned long now = millis();
+
+    packetMover::PacketEntry *entry = packetMover::peekNextPacket();
+    if (entry != nullptr && now - lastRestSentMs >= REST_MIN_SPACING_MS)
     {
-        delay(40); // This feels really shitty but it wants some delay here in-between packets or it won't send. So there is various delay's throught this file
-        packet.dump();
-        runOnBtstackThread([&]() { memcpy(rest_characteristic_data, packet.tx(), BTOAS_PACKET_SIZE); }); // att_read_callback reads it there
-        uint8_t res = att_server_notify_SAFE(rest_con_handle, rest_characteristic_value_handle, rest_characteristic_data, BTOAS_PACKET_SIZE);
-        if (res == ERROR_CODE_CONNECTION_TIMEOUT) {
-            //Serial.println("Connection timeout, dropping packets for this connection!");
-            packetMover::clearPacketsForHandle(rest_con_handle); // clear here so it doesn't get stuck waiting 500ms for every packet in att_server_notify_SAFE
-        } else if (res == ERROR_CODE_SUCCESS) {
-            //Serial.println("Sent rest packet!");
-        } else {
-            //Serial.println("Error sending rest packet!");
+        if (att_server_can_send_packet_now(entry->con_handle))
+        {
+            memcpy(rest_characteristic_data, entry->packet.tx(), BTOAS_PACKET_SIZE);
+            att_server_notify(entry->con_handle, rest_characteristic_value_handle, rest_characteristic_data, BTOAS_PACKET_SIZE);
+            entry->taken = false;
+            lastRestSentMs = now;
+            restBlockedSince = 0;
+            return;
         }
-        delay(40);
+        if (restBlockedSince == 0)
+        {
+            restBlockedSince = now;
+        }
+        else if (now - restBlockedSince >= NOTIFY_BLOCKED_TIMEOUT_MS)
+        {
+            packetMover::clearPacketsForHandle(entry->con_handle); // drop this connection's backlog instead of stalling everyone
+            restBlockedSince = 0;
+        }
     }
+
+    for (auto it = statusPendingClients.begin(); it != statusPendingClients.end(); ++it)
+    {
+        if (att_server_can_send_packet_now(*it))
+        {
+            att_server_notify(*it, status_characteristic_value_handle, status_characteristic_data, BTOAS_PACKET_SIZE);
+            statusPendingClients.erase(it);
+            return;
+        }
+    }
+}
+
+// Runs every BLE_PUMP_TICK_MS on the BTstack thread; all outgoing BLE traffic happens here
+static void blePumpTick(btstack_timer_source_t *timer)
+{
+    static int prevConnectedCount = -1;
+    int connectedCount = authedClients.size();
+    if (connectedCount != prevConnectedCount)
+    {
+        Serial.printf("connectedCount: %d\n", connectedCount);
+    }
+    prevConnectedCount = connectedCount;
+
+    checkConnectedClients();
 
     // A background task (e.g. sensorless levelling auto-disable) asked us to re-broadcast config.
     if (sendConfigBT)
     {
         sendConfigBT = false;
-        if (clients.size() > 0)
+        if (authedClients.size() > 0)
         {
             ConfigValuesPacket cfgPkt = buildCurrentConfigValuesPacket();
-            for (hci_con_handle_t handle : clients)
+            for (hci_con_handle_t handle : authedClients)
             {
                 packetMover::sendRestPacket(&cfgPkt, handle);
             }
@@ -693,7 +656,7 @@ void ble_notify()
         runNotifications = true;
     }
     prevTime = timeChange;
-    if (runNotifications && clients.size() > 0)
+    if (runNotifications && authedClients.size() > 0)
     {
         uint32_t statusBittset = 0;
         if (getCompressor()->isFrozen())
@@ -727,14 +690,14 @@ void ble_notify()
 
         StatusPacket statusPacket(getWheel(WHEEL_FRONT_PASSENGER)->getSelectedInputValue(), getWheel(WHEEL_REAR_PASSENGER)->getSelectedInputValue(), getWheel(WHEEL_FRONT_DRIVER)->getSelectedInputValue(), getWheel(WHEEL_REAR_DRIVER)->getSelectedInputValue(), getCompressor()->getTankPressure(), statusBittset, AIPercentage, getBatteryMilliVolts());
 
-        runOnBtstackThread([&]() { memcpy(status_characteristic_data, statusPacket.tx(), BTOAS_PACKET_SIZE); }); // att_read_callback reads it there
-
-        for (hci_con_handle_t handle : clients)
-        {
-            att_server_notify_SAFE(handle, status_characteristic_value_handle, status_characteristic_data, BTOAS_PACKET_SIZE);
-            delay(10); // need a delay here or it only sends it to 1 client
-        }
+        memcpy(status_characteristic_data, statusPacket.tx(), BTOAS_PACKET_SIZE);
+        statusPendingClients.assign(authedClients.begin(), authedClients.end()); // a client still pending from last round just gets this newer status
     }
+
+    sendOneNotification();
+
+    btstack_run_loop_set_timer(timer, BLE_PUMP_TICK_MS);
+    btstack_run_loop_add_timer(timer);
 }
 
 void runReceivedPacket(hci_con_handle_t con_handle, BTOasPacket *packet)
