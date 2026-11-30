@@ -21,12 +21,9 @@ void task_bluetooth(void *parameters)
 
     Serial.println(F("Bluetooth Rest Service Beginning"));
     ble_setup();
-    delay(10);
-    for (;;)
-    {
-        ble_loop();
-        delay(10);
-    }
+
+    // all BLE work now runs on the BTstack thread (blePumpTick), so this task is startup-only
+    vTaskDelete(NULL);
 }
 bool do_dance = false;
 void easterEggFunc()
