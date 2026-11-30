@@ -531,6 +531,13 @@ void ble_setup()
     Serial.printf("BLE TX power set err=%d/%d/%d level default=%d adv=%d (7 = +9 dBm)\n", pwrDefault, pwrAdv, pwrScan, esp_ble_tx_power_get(ESP_BLE_PWR_TYPE_DEFAULT), esp_ble_tx_power_get(ESP_BLE_PWR_TYPE_ADV));
 
     runOnBtstackThread([&]() {
+        // Initialize characteristic data
+        IdlePacket idlepacket;
+        memcpy(rest_characteristic_data, idlepacket.tx(), BTOAS_PACKET_SIZE);
+
+        int valveValue = 0;
+        little_endian_store_32(valve_control_characteristic_data, 0, valveValue);
+
         // Initialize ATT Server with our database
         att_server_init(profile_data, att_read_callback, att_write_callback);
 
@@ -563,13 +570,6 @@ void ble_setup()
         gap_advertisements_set_data(adv_data.size(), adv_data.data());
         gap_advertisements_enable(true);
     });
-
-    // Initialize characteristic data
-    IdlePacket idlepacket;
-    memcpy(rest_characteristic_data, idlepacket.tx(), BTOAS_PACKET_SIZE);
-
-    int valveValue = 0;
-    little_endian_store_32(valve_control_characteristic_data, 0, valveValue);
 
     Serial.print("Broadcast started, name:");
     Serial.println(getbleName().c_str());
@@ -656,7 +656,7 @@ void ble_notify()
     {
         delay(40); // This feels really shitty but it wants some delay here in-between packets or it won't send. So there is various delay's throught this file
         packet.dump();
-        memcpy(rest_characteristic_data, packet.tx(), BTOAS_PACKET_SIZE);
+        runOnBtstackThread([&]() { memcpy(rest_characteristic_data, packet.tx(), BTOAS_PACKET_SIZE); }); // att_read_callback reads it there
         uint8_t res = att_server_notify_SAFE(rest_con_handle, rest_characteristic_value_handle, rest_characteristic_data, BTOAS_PACKET_SIZE);
         if (res == ERROR_CODE_CONNECTION_TIMEOUT) {
             //Serial.println("Connection timeout, dropping packets for this connection!");
@@ -726,7 +726,7 @@ void ble_notify()
 
         StatusPacket statusPacket(getWheel(WHEEL_FRONT_PASSENGER)->getSelectedInputValue(), getWheel(WHEEL_REAR_PASSENGER)->getSelectedInputValue(), getWheel(WHEEL_FRONT_DRIVER)->getSelectedInputValue(), getWheel(WHEEL_REAR_DRIVER)->getSelectedInputValue(), getCompressor()->getTankPressure(), statusBittset, AIPercentage, getBatteryMilliVolts());
 
-        memcpy(status_characteristic_data, statusPacket.tx(), BTOAS_PACKET_SIZE);
+        runOnBtstackThread([&]() { memcpy(status_characteristic_data, statusPacket.tx(), BTOAS_PACKET_SIZE); }); // att_read_callback reads it there
 
         for (hci_con_handle_t handle : clients)
         {
