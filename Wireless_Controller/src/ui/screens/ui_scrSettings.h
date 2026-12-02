@@ -35,6 +35,7 @@ public:
     Option *ui_s2;  // Compressor Status (switch)
     Option *ui_s3;  // ACC Status (text with value)
     Option *ui_ebrakeStatus;  // E-Brake Status (text with value)
+    Option *ui_ebrakeConnected;  // Ebrake connected (on/off, manifold config flag)
     Option *ui_rebootbutton;  // Reboot button
     Option *ui_aiPercentage;  // AI Percentage (text with value)
     Option *ui_maintainprssure;  // Maintain Pressure (switch)
@@ -64,7 +65,11 @@ public:
     Option *ui_mac;  // MAC address (text with value)
     Option *ui_volts;  // Battery voltage (text with value)
     Option *ui_brightnessSlider;  // Brightness (slider)
-    Option *ui_screenRotation;  // Screen rotation toggle button
+    Option *ui_driveLock;  // Disable control when ebrake off (on/off)
+    Option *ui_screenRotation;  // Screen orientation dropdown (index == saved rotation value)
+    // Auto rotate switch. Non-owning - it lives in allOptions, which cleanup() deletes.
+    // Stays null on boards without rotation support or without an IMU fitted.
+    Option *ui_autoRotate = nullptr;
     RadioOption *ui_themePreset;  // Theme preset selection (radio)
     Option *ui_rfbuttonA;
     Option *ui_rfbuttonB;

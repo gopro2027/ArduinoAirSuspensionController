@@ -431,8 +431,11 @@ AuthPacket packet(passkey, AUTHRESULT_WAITING);
 
 **Structure**:
 
-- `args[0-49]`: `char[]` - WiFi SSID (null-terminated, max 50 chars)
-- `args[50-99]`: `char[]` - WiFi Password (null-terminated, max 50 chars)
+- `args[0-32]`: `char[]` - WiFi SSID (null-terminated, max `WIFI_SSID_MAX_LEN` = 32 bytes)
+- `args[33-97]`: `char[]` - WiFi Password at `STARTWEB_PASSWORD_INDEX` (null-terminated, max `WIFI_PASSWORD_MAX_LEN` = 64 bytes; longer input is truncated)
+- `args[98]`: `uint8_t` - `1` = allow a one-time insecure HTTP update (`STARTWEB_INSECURE_FLAG_INDEX`)
+
+Breaking change from the old 50/50 split (`args[0-49]` / `args[50-99]`): manifold, controller and app must run matching firmware for STARTWEB.
 
 **Example**:
 
@@ -490,7 +493,7 @@ StartwebPacket packet("MyWiFi", "password123");
 - `args8()[12+10]`: `uint8_t compressorCrankOffset` - Seconds the compressor is held off after accessory power arrives (default 5)
 - `args32()[6]`: `AuxillaryOutputModePayload auxillaryOutputConfig` - Auxillary output mode/timeUnit/time/interval (4 bytes)
 
-**ConfigFlagsBit** (bits in `configFlagsBits`): Bit 0 = CONFIG_MAINTAIN_PRESSURE, 1 = CONFIG_RISE_ON_START, 2 = CONFIG_AIR_OUT_ON_SHUTOFF, 3 = CONFIG_HEIGHT_SENSOR_MODE, 4 = CONFIG_SAFETY_MODE, 5 = CONFIG_AI_STATUS_ENABLED.
+**ConfigFlagsBit** (bits in `configFlagsBits`): Bit 0 = CONFIG_MAINTAIN_PRESSURE, 1 = CONFIG_RISE_ON_START, 2 = CONFIG_AIR_OUT_ON_SHUTOFF, 3 = CONFIG_HEIGHT_SENSOR_MODE, 4 = CONFIG_SAFETY_MODE, 5 = CONFIG_AI_STATUS_ENABLED (retired, reserved), 6 = CONFIG_SENSORLESS_LEVELING, 7 = CONFIG_EBRAKE_CONNECTED (off = manifold ignores the e-brake input, default off). CONFIG_MAINTAIN_PRESSURE holds the last set pressure/height: small deviations are corrected both ways once the vehicle is stationary, and a large drop airs up immediately (anti-leak, never vents).
 
 **Usage**:
 
@@ -940,7 +943,7 @@ void notifyCallback(BLERemoteCharacteristic* pBLERemoteCharacteristic,
             // Extract config values using helper methods
             uint8_t bagMaxPressure = *config->_bagMaxPressure();
             uint32_t shutoffTime = *config->_systemShutoffTimeM();
-            uint8_t configFlags = *config->_configFlagsBits();
+            uint32_t configFlags = *config->_configFlagsBits();
             bool maintainPressure = (configFlags & (1 << ConfigFlagsBit::CONFIG_MAINTAIN_PRESSURE)) != 0;
             // ... etc
         }
@@ -1030,7 +1033,7 @@ enum BTOasIdentifier {
     CALIBRATE = 13,
     STARTWEB = 14,
     ASSIGNRECEPIENT = 15,
-    MESSAGE = 16,
+    // 16 retired (formerly MessagePacket); do not reuse
     SAVECURRENTPRESSURESTOPROFILE = 17,
     PRESETREPORT = 18,
     GETCONFIGVALUES = 21,
@@ -1061,7 +1064,8 @@ enum ConfigFlagsBit {
     CONFIG_AIR_OUT_ON_SHUTOFF = 2,
     CONFIG_HEIGHT_SENSOR_MODE = 3,
     CONFIG_SAFETY_MODE = 4,
-    CONFIG_AI_STATUS_ENABLED = 5
+    CONFIG_AI_STATUS_ENABLED = 5, // retired, reserved: do not reuse
+    CONFIG_SENSORLESS_LEVELING = 6
 };
 
 enum AuthResult {

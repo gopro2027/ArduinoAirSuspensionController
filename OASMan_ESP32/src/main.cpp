@@ -11,10 +11,9 @@
 #include "airSuspensionUtil.h"
 #include "tasks/tasks.h"
 #include <directdownload.h>
+#include <otarollback.h>
 
 #include <SPIFFS.h>
-
-extern bool ADS1115D_exists;
 
 // #define FORCE_UPDATE_TEST
 void setup()
@@ -30,10 +29,14 @@ void setup()
     if (getupdateMode())
     {
         setupdateMode(false);
+        const bool allowInsecure = getotaInsecure();
+        setotaInsecure(false); // applies to one update only
         Serial.println("Gonna try to download update");
-        downloadUpdate(getwifiSSID(), getwifiPassword());
+        downloadUpdate(getwifiSSID(), getwifiPassword(), allowInsecure);
         return;
     }
+
+    checkUpdateRolledBack();
 
 #ifdef FORCE_UPDATE_TEST
     for (int i = 0; i < 10; i++)
@@ -53,6 +56,8 @@ void setup()
 
     delay(200); // wait for voltage stabilize
 
+    detectBoardRevision();
+
     setupADCReadMutex();
     setupWheelLockSem();
 
@@ -64,11 +69,7 @@ void setup()
     pressureInputs[1] = pressureSensorInput1;
     pressureInputs[2] = pressureSensorInput2;
     pressureInputs[3] = pressureSensorInput3;
-    if (ADS1115D_exists) {
-        pressureInputs[4] = pressureSensorInput4_adsd1115d;
-    } else {
-        pressureInputs[4] = pressureSensorInput4_directesp32;
-    }
+    pressureInputs[4] = pressureSensorInput4;
 
     wheel[WHEEL_FRONT_PASSENGER] = new Wheel(FRONT_PASSENGER_IN, FRONT_PASSENGER_OUT, pressureInputs[getpressureInputFrontPassenger()], levelInputFrontPassenger, WHEEL_FRONT_PASSENGER);
     wheel[WHEEL_REAR_PASSENGER] = new Wheel(REAR_PASSENGER_IN, REAR_PASSENGER_OUT, pressureInputs[getpressureInputRearPassenger()], levelInputRearPassenger, WHEEL_REAR_PASSENGER);
@@ -112,6 +113,9 @@ void setup()
 
 void loop()
 {
+    otaVerifyLoop();
+
+    batteryVoltageLoop();
     accessoryWireLoop();
     ebrakeWireLoop();
     if (getinternalReboot() == true)

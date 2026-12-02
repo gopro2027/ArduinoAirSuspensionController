@@ -110,6 +110,7 @@ class SettingsPageState extends State<SettingsPage> {
   late TextEditingController compressorCrankOffsetController;
   late TextEditingController wifiSsidController;
   late TextEditingController wifiPassController;
+  bool _allowInsecureUpdate = false;
   late TextEditingController auxPulseDurationController;
   late TextEditingController auxIntervalCyclesController;
 
@@ -145,7 +146,31 @@ class SettingsPageState extends State<SettingsPage> {
     compressorCrankOffsetController.text = bm.compressorCrankOffset.toString();
     auxPulseDurationController.text = bm.auxPulseDuration.toString();
     auxIntervalCyclesController.text = bm.auxIntervalCycles.toString();
-    setState(() => _lastUnits = null);
+    setState(() {
+      _seedCompressorControllers(bm, globalSettings!.units);
+    });
+  }
+
+  /// Seeds the compressor on/off fields from the manifold's current values.
+  ///
+  /// These two are the only config fields displayed in the user's chosen units,
+  /// so they need this unit-aware path rather than a plain `toString()`. They
+  /// must be seeded here and in [_loadSettings] like every other config field:
+  /// leaving them empty until the Config section happened to be rendered made
+  /// [_applyCompressorFromControllers] read blank text on every save that fired
+  /// from elsewhere on the page, which zeroed the manifold's thresholds.
+  void _seedCompressorControllers(BLEManager bm, String units) {
+    minPressureController.text = _formatPressureField(bm.compressorOnPSI, units);
+    maxPressureController.text =
+        _formatPressureField(bm.compressorOffPSI, units);
+    _lastUnits = units;
+  }
+
+  String _formatPressureField(int psi, String units) {
+    if (units == 'Bar') {
+      return (psi * barPerPsi).toStringAsFixed(2);
+    }
+    return psi.toString();
   }
 
   @override
@@ -186,6 +211,8 @@ class SettingsPageState extends State<SettingsPage> {
     await prefs.setString('_passkeyText', passkeyText);
     await prefs.setBool(
         '_showAllBluetoothDevices', globalSettings!.showAllBluetoothDevices);
+    await prefs.setBool(AppSettings.disableControlDrivingKey,
+        globalSettings!.disableControlDriving);
     await prefs.setString('_wifiSsid', wifiSsidController.text);
     await prefs.setString('_wifiPass', wifiPassController.text);
   }
@@ -208,10 +235,10 @@ class SettingsPageState extends State<SettingsPage> {
       BLEManager bm, UnitProvider unitProvider, String units) {
     void apply(TextEditingController c, void Function(int) assign) {
       final t = c.text.trim();
-      if (t.isEmpty) {
-        assign(0);
-        return;
-      }
+      // An empty field means "never populated / not edited", never "zero".
+      // Assigning 0 here zeroed the manifold's thresholds on any save that ran
+      // before the field had been seeded. Leave the current value untouched.
+      if (t.isEmpty) return;
       try {
         if (units == 'Bar') {
           assign(unitProvider.convertToPsi(double.parse(t)).toInt());
@@ -245,6 +272,23 @@ class SettingsPageState extends State<SettingsPage> {
       }
 
       final bm = bleManager;
+
+      // Never push a config we have never read. Until the manifold's first
+      // GETCONFIGVALUES arrives every field here is still a client-side default,
+      // and saveConfigToManifold() writes the whole struct with setValues=1 —
+      // so saving in that window would overwrite the manifold with zeros.
+      if (bm.configRevision == 0) {
+        if (mounted && showSnackBar) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Still loading settings from the manifold'),
+              duration: Duration(seconds: 2),
+            ),
+          );
+        }
+        return;
+      }
+
       final st = int.tryParse(shutdownTimeController.text.trim());
       if (st != null) bm.systemShutoffTimeM = st;
       bm.bleBroadcastName = broadcastController.text;
@@ -252,9 +296,12 @@ class SettingsPageState extends State<SettingsPage> {
       final unitProvider = Provider.of<UnitProvider>(context, listen: false);
       _applyCompressorFromControllers(bm, unitProvider, unitProvider.unit);
 
-      if (bm.compressorOnPSI >= bm.compressorOffPSI) {
-        bm.compressorOffPSI = bm.compressorOnPSI + 1;
-      }
+      // args[13]/args[14] are single bytes on the wire and the BLE write
+      // truncates mod 256, so an out-of-range entry would arrive as garbage
+      // (300 -> 44). Keeping the value representable is all that happens here;
+      // the On/Off relationship is the manifold's to police, not the app's.
+      bm.compressorOffPSI = bm.compressorOffPSI.clamp(0, 255);
+      bm.compressorOnPSI = bm.compressorOnPSI.clamp(0, 255);
 
       final bagMax = int.tryParse(bagMaxController.text.trim());
       if (bagMax != null) {
@@ -556,6 +603,12 @@ class SettingsPageState extends State<SettingsPage> {
           bm.AirUpBagStretchTriggerBelowPressure.toString();
       bagStretchPressureController.text = bm.AirUpBagStretchPressure.toString();
       compressorCrankOffsetController.text = bm.compressorCrankOffset.toString();
+      // Only seed once the manifold has actually sent its config. Before that
+      // these are still 0/0 defaults, and seeding "0" would look like a real
+      // user-entered zero to the save path.
+      if (bm.configRevision > 0) {
+        _seedCompressorControllers(bm, globalSettings!.units);
+      }
       print("Manifold's settings loaded");
     }
     _settingsLoaded = true;
@@ -1009,6 +1062,7 @@ class SettingsPageState extends State<SettingsPage> {
           bool,
           bool,
           bool,
+          bool,
           int,
           int,
           int,
@@ -1020,6 +1074,7 @@ class SettingsPageState extends State<SettingsPage> {
         m.riseOnStart,
         m.airOutOnShutoff,
         m.safetyMode,
+        m.ebrakeConnected,
         m.heightSensorMode,
         m.rfButtonAPreset,
         m.rfButtonBPreset,
@@ -1049,16 +1104,20 @@ class SettingsPageState extends State<SettingsPage> {
                 bool,
                 bool,
                 bool,
+                bool,
+                String,
               )>(
             selector: (_, m) => (
               m.compressorFrozen,
               m.vehicleOn,
               m.ebrakeOn,
+              m.ebrakeConnected,
               m.compressorOn,
+              m.vehicleVoltageText,
             ),
             builder: (context, status, _) {
               final bm = context.read<BLEManager>();
-              final (frozen, accOn, ebrake, compOn) = status;
+              final (frozen, accOn, ebrake, ebrakeConnected, compOn, vehicleVoltage) = status;
               return Container(
                 padding: const EdgeInsets.symmetric(horizontal: 16.0),
                 decoration: BoxDecoration(
@@ -1079,8 +1138,10 @@ class SettingsPageState extends State<SettingsPage> {
                     ),
                     _readOnlyStatusRow(
                       'E-Brake Status:',
-                      ebrake ? 'On' : 'Off',
+                      !ebrakeConnected ? 'N/C' : (ebrake ? 'On' : 'Off'),
                     ),
+                    if (vehicleVoltage.isNotEmpty)
+                      _readOnlyStatusRow('Vehicle Battery:', vehicleVoltage),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
@@ -1190,6 +1251,42 @@ class SettingsPageState extends State<SettingsPage> {
                     ),
                   ],
                 ),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Flexible(
+                      child: Text(
+                        'Disable control when ebrake off',
+                        style: TextStyle(color: Colors.white, fontSize: 16),
+                      ),
+                    ),
+                    _buildSwitch(
+                      '',
+                      globalSettings!.disableControlDriving,
+                      (value) async {
+                        Future<void> apply(bool v) async {
+                          setState(() => globalSettings!.disableControlDriving = v);
+                          final prefs = await SharedPreferences.getInstance();
+                          await prefs.setBool(
+                              AppSettings.disableControlDrivingKey, v);
+                        }
+
+                        if (!value) {
+                          await apply(false);
+                          return;
+                        }
+                        // v2/v3 manifolds never set the ebrake bit, so this would lock out all control there
+                        await _showConfirm(
+                          title: 'Requires e-brake wire',
+                          message:
+                              'Presets and manual air up/down will be disabled whenever the manifold reports the e-brake off. Requires a manifold with the e-brake wire connected. If control stops responding, turn this back off here.',
+                          confirmLabel: 'Enable',
+                          onConfirm: () => apply(true),
+                        );
+                      },
+                    ),
+                  ],
+                ),
                 // heightSensorMode is part of the selector so the bag-stretch
                 // rows appear/disappear as soon as the levelling mode changes,
                 // matching updateLevelModeOptionsVisibility() on the controller.
@@ -1223,20 +1320,12 @@ class SettingsPageState extends State<SettingsPage> {
                         Consumer<UnitProvider>(
                           builder: (context, unitProvider, _) {
                             final units = unitProvider.unit;
+                            // Only re-seeds on a unit switch now; the fields are
+                            // already populated by _loadSettings and
+                            // _onBleManagerChanged, so this is no longer the
+                            // only thing standing between them and empty text.
                             if (_lastUnits != units) {
-                              minPressureController.text = units == 'Bar'
-                                  ? unitProvider
-                                      .convertToBar(
-                                          m.compressorOnPSI.toDouble())
-                                      .toStringAsFixed(2)
-                                  : m.compressorOnPSI.toString();
-                              maxPressureController.text = units == 'Bar'
-                                  ? unitProvider
-                                      .convertToBar(
-                                          m.compressorOffPSI.toDouble())
-                                      .toStringAsFixed(2)
-                                  : m.compressorOffPSI.toString();
-                              _lastUnits = units;
+                              _seedCompressorControllers(m, units);
                             }
                             return Column(
                               children: [
@@ -1523,6 +1612,27 @@ class SettingsPageState extends State<SettingsPage> {
                       bm.safetyMode,
                       (value) {
                         bm.safetyMode = value;
+                        bm.refreshFromUi();
+                        _saveManifoldConfigNow();
+                      },
+                    ),
+                  ],
+                ),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      'Ebrake connected',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 16,
+                      ),
+                    ),
+                    _buildSwitch(
+                      '',
+                      bm.ebrakeConnected,
+                      (value) {
+                        bm.ebrakeConnected = value;
                         bm.refreshFromUi();
                         _saveManifoldConfigNow();
                       },
@@ -2106,7 +2216,7 @@ class SettingsPageState extends State<SettingsPage> {
               'Enter manually',
               wifiSsidController,
               onChanged: (_) => setState(() {}),
-              limitChar: 49,
+              limitChar: wifiSsidMaxLen,
               saveWhenKeyboardDone: true,
             ),
           ],
@@ -2140,11 +2250,13 @@ class SettingsPageState extends State<SettingsPage> {
                   wifiPassController,
                   obscureText: true,
                   onChanged: (_) => setState(() {}),
-                  limitChar: 49,
+                  limitChar: wifiPasswordMaxLen,
                   tooltipTitle: 'Wi-Fi password',
                   tooltip: 'Saved on this phone when you save settings.',
                   saveWhenKeyboardDone: true,
                 ),
+                _buildSwitch('Allow insecure update', _allowInsecureUpdate,
+                    (v) => setState(() => _allowInsecureUpdate = v)),
                 const SizedBox(height: 8),
                 ElevatedButton(
                   onPressed: !canUpdate
@@ -2158,7 +2270,11 @@ class SettingsPageState extends State<SettingsPage> {
                               bm.sendStartWebUpdate(
                                 wifiSsidController.text.trim(),
                                 wifiPassController.text.trim(),
+                                allowInsecure: _allowInsecureUpdate,
                               );
+                              if (mounted) {
+                                setState(() => _allowInsecureUpdate = false);
+                              }
                               _persistPhoneSettings();
                               if (mounted) {
                                 ScaffoldMessenger.of(context).showSnackBar(
@@ -2184,7 +2300,7 @@ class SettingsPageState extends State<SettingsPage> {
                   selector: (_, m) => m.updateStatus,
                   builder: (context, statusText, _) {
                     return _readOnlyStatusRow(
-                      'Manifold Update Status:',
+                      'Manifold Version:',
                       statusText.isEmpty ? '—' : statusText,
                     );
                   },

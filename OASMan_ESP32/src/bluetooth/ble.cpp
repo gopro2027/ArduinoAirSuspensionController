@@ -1,4 +1,5 @@
 #include "ble.h"
+#include "esp_bt.h"
 
 #define ble2_new
 #ifdef ble2_new
@@ -8,7 +9,7 @@
 namespace packetMover
 {
 
-#define BTOASPACKETCOUNT 10
+#define BTOASPACKETCOUNT 20 // was: 10; busy clients now keep their packets queued until they disconnect so we bumped it
     struct PacketEntry
     {
         bool taken;
@@ -52,6 +53,15 @@ namespace packetMover
         {
             if (packets[i].taken)
             {
+                if (gap_get_connection_type(packets[i].con_handle) == GAP_CONNECTION_INVALID)
+                {
+                    packets[i].taken = false; // client is gone, drop its packet
+                    continue;
+                }
+                if (!att_server_can_send_packet_now(packets[i].con_handle))
+                {
+                    continue; // client busy, leave it queued so it doesn't block other clients
+                }
                 packets[i].taken = false;
                 con_handle = packets[i].con_handle;
                 memcpy(copyTo, &packets[i].packet, BTOAS_PACKET_SIZE);
@@ -73,6 +83,19 @@ namespace packetMover
                 memcpy(&packets[i].packet, packet, BTOAS_PACKET_SIZE);
                 packets[i].con_handle = con_handle;
                 break;
+            }
+        }
+        giveRestSemaphore();
+    }
+
+    void clearPacketsForHandle(hci_con_handle_t con_handle)
+    {
+        waitRestSemaphore();
+        for (int i = 0; i < BTOASPACKETCOUNT; i++)
+        {
+            if (packets[i].taken && packets[i].con_handle == con_handle)
+            {
+                packets[i].taken = false;
             }
         }
         giveRestSemaphore();
@@ -118,6 +141,14 @@ bool isAuthed(hci_con_handle_t conn_id)
 void addAuthed(hci_con_handle_t conn_id)
 {
     authedClients.insert(conn_id);
+}
+
+__attribute__((noinline))   // This is to prevent LTO from trying to inline this function and realizing that authedClients is never called from the same thread (explained below) and defaulting it to constant 0.
+                            // Specifically in the 'is vehicle on' call when BOARD_ALWAYS_ON_ACC_UNUSED_USE_BT_CONN_AS_VEHICLE_ON is true this function is used, and it is the only use in that thread so the threat of compiling as a const 0 is possible depending on the compiler. 
+                            // The reason this exists is because this is technically not a thread safe usage, but the risk is very low on the .size() call (no crash risk, just plus or minus 1 of the actual value in an edge case, and it's only compared to 0 in a sample of 5 so it is basically zero risk when used in that case).
+int getBLEConnectedClientCount()
+{
+    return authedClients.size();
 }
 
 // code for checking if a client auth times out
@@ -415,7 +446,11 @@ static void hci_event_handler(uint8_t packet_type, uint16_t channel, uint8_t *pa
     {
     case HCI_EVENT_DISCONNECTION_COMPLETE:
         log_i("Client disconnected!");
-        removeAuthed(hci_event_disconnection_complete_get_connection_handle(packet));
+        {
+            hci_con_handle_t disconnected = hci_event_disconnection_complete_get_connection_handle(packet);
+            removeAuthed(disconnected);
+            packetMover::clearPacketsForHandle(disconnected);
+        }
         // don't leave a valve open because the client disconnected mid-hold
         releaseBleHeldValves();
         gap_advertisements_enable(1);
@@ -470,6 +505,12 @@ void ble_setup()
 {
     packetMover::setupRestSemaphore();
 
+    // raise BLE TX power from the +3 dBm default to +9 dBm max; BTstack is already up here so the STATE event is missed
+    esp_err_t pwrDefault = esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_DEFAULT, ESP_PWR_LVL_P9);
+    esp_err_t pwrAdv = esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_ADV, ESP_PWR_LVL_P9);
+    esp_err_t pwrScan = esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_SCAN, ESP_PWR_LVL_P9);
+    Serial.printf("BLE TX power set err=%d/%d/%d level default=%d adv=%d (7 = +9 dBm)\n", pwrDefault, pwrAdv, pwrScan, esp_ble_tx_power_get(ESP_BLE_PWR_TYPE_DEFAULT), esp_ble_tx_power_get(ESP_BLE_PWR_TYPE_ADV));
+
     // Initialize ATT Server with our database
     att_server_init(profile_data, att_read_callback, att_write_callback);
 
@@ -515,7 +556,7 @@ void ble_setup()
 void ble_loop()
 {
     static int prevConnectedCount = -1;
-    int connectedCount = authedClients.size();
+    int connectedCount = getBLEConnectedClientCount();
     if (connectedCount != prevConnectedCount)
     {
         Serial.printf("connectedCount: %d\n", connectedCount);
@@ -528,11 +569,15 @@ void ble_loop()
 
 uint8_t att_server_notify_SAFE(hci_con_handle_t con_handle, uint16_t attribute_handle, const uint8_t *value, uint16_t value_len)
 {
-
+    const unsigned long start = millis();
+    const unsigned long timeoutMs = 500;
     while (!att_server_can_send_packet_now(con_handle))
     {
-        // log_i("\n\n\nCAN'T SEND PACKET\n\n\n");
-        delay(10);
+        if (millis() - start >= timeoutMs)
+        {
+            return ERROR_CODE_CONNECTION_TIMEOUT;
+        }
+        delay(5);
     }
     return att_server_notify(con_handle, attribute_handle, value, value_len);
 }
@@ -554,6 +599,8 @@ ConfigValuesPacket buildCurrentConfigValuesPacket()
         configFlagsBits |= (1 << ConfigFlagsBit::CONFIG_SAFETY_MODE);
     if (getsensorlessLeveling())
         configFlagsBits |= (1 << ConfigFlagsBit::CONFIG_SENSORLESS_LEVELING);
+    if (getebrakeConnected())
+        configFlagsBits |= (1 << ConfigFlagsBit::CONFIG_EBRAKE_CONNECTED);
 
     AuxillaryOutputModePayload auxillaryOutputConfig;
     auxillaryOutputConfig.mode = (AuxillaryOutputMode)getauxillaryOutputMode();
@@ -574,8 +621,15 @@ void ble_notify()
         delay(40); // This feels really shitty but it wants some delay here in-between packets or it won't send. So there is various delay's throught this file
         packet.dump();
         memcpy(rest_characteristic_data, packet.tx(), BTOAS_PACKET_SIZE);
-        att_server_notify_SAFE(rest_con_handle, rest_characteristic_value_handle, rest_characteristic_data, BTOAS_PACKET_SIZE);
-        Serial.println("Sent rest packet!");
+        uint8_t res = att_server_notify_SAFE(rest_con_handle, rest_characteristic_value_handle, rest_characteristic_data, BTOAS_PACKET_SIZE);
+        if (res == ERROR_CODE_CONNECTION_TIMEOUT) {
+            packetMover::sendRestPacket(&packet, rest_con_handle); // retry next loop (was: clearPacketsForHandle, which lost the auth reply)
+            break;
+        } else if (res == ERROR_CODE_SUCCESS) {
+            //Serial.println("Sent rest packet!");
+        } else {
+            //Serial.println("Error sending rest packet!");
+        }
         delay(40);
     }
 
@@ -617,7 +671,7 @@ void ble_notify()
         {
             statusBittset = statusBittset | (1 << StatusPacketBittset::ACC_STATUS_ON);
         }
-        if (isEBrakeOn())
+        if (getebrakeConnected() && isEBrakeOn())
         {
             statusBittset = statusBittset | (1 << StatusPacketBittset::EBRAKE_STATUS_ON);
         }
@@ -634,7 +688,7 @@ void ble_notify()
             statusBittset = statusBittset | (1 << StatusPacketBittset::CLOCK);
         }
 
-        StatusPacket statusPacket(getWheel(WHEEL_FRONT_PASSENGER)->getSelectedInputValue(), getWheel(WHEEL_REAR_PASSENGER)->getSelectedInputValue(), getWheel(WHEEL_FRONT_DRIVER)->getSelectedInputValue(), getWheel(WHEEL_REAR_DRIVER)->getSelectedInputValue(), getCompressor()->getTankPressure(), statusBittset, AIPercentage);
+        StatusPacket statusPacket(getWheel(WHEEL_FRONT_PASSENGER)->getSelectedInputValue(), getWheel(WHEEL_REAR_PASSENGER)->getSelectedInputValue(), getWheel(WHEEL_FRONT_DRIVER)->getSelectedInputValue(), getWheel(WHEEL_REAR_DRIVER)->getSelectedInputValue(), getCompressor()->getTankPressure(), statusBittset, AIPercentage, getBatteryMilliVolts());
 
         memcpy(status_characteristic_data, statusPacket.tx(), BTOAS_PACKET_SIZE);
 
@@ -654,8 +708,6 @@ void runReceivedPacket(hci_con_handle_t con_handle, BTOasPacket *packet)
     case BTOasIdentifier::IDLE:
         break;
     case BTOasIdentifier::ASSIGNRECEPIENT: // ignore from server
-        break;
-    case BTOasIdentifier::MESSAGE: // ignore from server
         break;
     case BTOasIdentifier::SAVECURRENTPRESSURESTOPROFILE: // add if (profileIndex > MAX_PROFILE_COUNT)
         Serial.println("Calling Save Current Pressures To Profile!");
@@ -694,6 +746,7 @@ void runReceivedPacket(hci_con_handle_t con_handle, BTOasPacket *packet)
         Serial.println(F("Starting OTA..."));
         setwifiSSID(((StartwebPacket *)packet)->getSSID());
         setwifiPassword(((StartwebPacket *)packet)->getPassword());
+        setotaInsecure(((StartwebPacket *)packet)->getAllowInsecure());
         setupdateMode(true);
         setinternalReboot(true);
         break;
@@ -732,6 +785,7 @@ void runReceivedPacket(hci_con_handle_t con_handle, BTOasPacket *packet)
 #endif
             setheightSensorMode((flags & (1 << ConfigFlagsBit::CONFIG_HEIGHT_SENSOR_MODE)) != 0);
             setsafetyMode((flags & (1 << ConfigFlagsBit::CONFIG_SAFETY_MODE)) != 0);
+            setebrakeConnected((flags & (1 << ConfigFlagsBit::CONFIG_EBRAKE_CONNECTED)) != 0);
             saveAuxillaryOutputPreference(*recpkt->_auxillaryOutputConfig());
 
 
@@ -828,10 +882,32 @@ void runReceivedPacket(hci_con_handle_t con_handle, BTOasPacket *packet)
         case UPDATE_STATUS::UPDATE_STATUS_FAIL_WIFI_CONNECTION:
             pkt.setStatus("[F] No WiFi");
             break;
+        case UPDATE_STATUS::UPDATE_STATUS_FAIL_WIFI_PASSWORD:
+            pkt.setStatus("[F] Password");
+            break;
+        case UPDATE_STATUS::UPDATE_STATUS_FAIL_WIFI_NO_NETWORK:
+            pkt.setStatus("[F] No SSID");
+            break;
+        case UPDATE_STATUS::UPDATE_STATUS_FAIL_CORRUPT_DOWNLOAD:
+            pkt.setStatus("[F] Corrupt");
+            break;
+        case UPDATE_STATUS::UPDATE_STATUS_FAIL_WEAK_CONNECTION:
+            pkt.setStatus("[F] Timeout");
+            break;
+        case UPDATE_STATUS::UPDATE_STATUS_FAIL_ROLLED_BACK:
+            pkt.setStatus("[F] Rollback");
+            break;
+        case UPDATE_STATUS::UPDATE_STATUS_FAIL_SECURE_CONNECTION:
+            pkt.setStatus("[F] Cert");
+            break;
         case UPDATE_STATUS::UPDATE_STATUS_FAIL_ALREADY_UP_TO_DATE:
         case UPDATE_STATUS::UPDATE_STATUS_NONE:
         case UPDATE_STATUS::UPDATE_STATUS_SUCCESS:
             pkt.setStatus("v" EVALUATE_AND_STRINGIFY(RELEASE_VERSION));
+            break;
+        default:
+            // This can only happen if they downgrade their firmware or a corrupted flash
+            pkt.setStatus("[F] Unknown");
             break;
         }
 

@@ -1,5 +1,7 @@
 #include "util.h"
 
+#include <math.h>
+
 #ifdef HAS_ROTARY_ENCODER
 knob_handle_t g_knob_handle = nullptr;
 #endif
@@ -24,6 +26,21 @@ int getScreenHeight() {
 bool isLandscape() {
     return getScreenWidth() > getScreenHeight();
 }
+
+#ifdef SCREEN_MODE_CIRCLE
+int circleChordWidth(int y, int margin) {
+    const int w = getScreenWidth();
+    const int h = getScreenHeight();
+    const float r = (float)(w < h ? w : h) / 2.0f;
+    const float dy = fabsf((float)y - (float)h / 2.0f);
+    if (dy >= r)
+        return 0;
+    int width = (int)(2.0f * sqrtf(r * r - dy * dy)) - 2 * margin;
+    if (width < 0)
+        width = 0;
+    return width;
+}
+#endif
 
 // Get base resolution for scaling calculations
 // This detects the smallest dimension in portrait mode
@@ -80,6 +97,7 @@ void scale_img(lv_obj_t *obj, lv_image_dsc_t img) {
 int currentPressures[5];
 uint32_t statusBittset = 0;
 uint8_t AIPercentage = 0;
+uint16_t manifoldBatteryMilliVolts = 0;
 int profilePressures[5][4];
 bool profileUpdated = false;
 int currentPreset = -1;
@@ -252,6 +270,30 @@ void closeValves()
 }
 #pragma endregion
 
+#pragma region driveLock
+bool isEbrakeConnected()
+{
+    return (*util_configValues._configFlagsBits() & (1 << ConfigFlagsBit::CONFIG_EBRAKE_CONNECTED)) != 0;
+}
+bool isDriveLockActive()
+{
+    if (getdisableControlDriving() && isEbrakeConnected())
+    {
+        return (statusBittset & (1 << StatusPacketBittset::EBRAKE_STATUS_ON)) == 0;
+    }
+    return false;
+}
+bool rejectIfDriveLocked()
+{
+    if (isDriveLockActive()) 
+    {
+        showDialog("Disabled, driving", lv_color_hex(0xFF0000));
+        return true;
+    }
+    return false;
+}
+#pragma endregion
+
 void setupPressureLabel(lv_obj_t *parent, lv_obj_t **label, int x, int y, lv_align_t align, const char *defaultText)
 {
     *label = lv_label_create(parent);
@@ -282,14 +324,19 @@ void beginSaveData()
     _SaveData.wifiSSID.loadString("wifiSSID", "");
     _SaveData.wifiPassword.loadString("wifiPassword", "");
     _SaveData.updateResult.load("updateResult", 0);
+    _SaveData.otaInsecure.load("otaInsecure", false);
     _SaveData.brightness.load("brightness", 80);
     _SaveData.screenRotation.load("screenRotation", 0);
+    _SaveData.autoRotate.load("autoRotate", true);
+    _SaveData.wakeOnMovement.load("wakeOnMove", true);
     // Theme colors - using default purple/lavender theme values
     _SaveData.themeColorLight.load("themeColorLight", THEME_COLOR_OCEAN_BLUE_LIGHT);
     _SaveData.themeColorDark.load("themeColorDark", THEME_COLOR_OCEAN_BLUE_DARK);
     _SaveData.themeColorMedium.load("themeColorMedium", THEME_COLOR_OCEAN_BLUE_MEDIUM);
     _SaveData.swipeNavigation.load("swipeNav", false);
     _SaveData.showBattery.load("showBattery", true);
+    _SaveData.presetButtonCount.load("presetBtnCount", MAX_PROFILE_COUNT);
+    _SaveData.disableControlDriving.load("dsblCtrlDrive", false);
 }
 
 createSaveFuncInt(unitsMode, int);
@@ -306,13 +353,30 @@ createSaveFuncInt(updateMode, bool);
 createSaveFuncString(wifiSSID);
 createSaveFuncString(wifiPassword);
 createSaveFuncInt(updateResult, byte);
+createSaveFuncInt(otaInsecure, bool);
 createSaveFuncInt(brightness, byte);
 createSaveFuncInt(screenRotation, byte);
+createSaveFuncInt(autoRotate, bool);
+createSaveFuncInt(wakeOnMovement, bool);
 createSaveFuncInt(themeColorLight, uint32_t);
 createSaveFuncInt(themeColorDark, uint32_t);
 createSaveFuncInt(themeColorMedium, uint32_t);
 createSaveFuncInt(swipeNavigation, bool);
 createSaveFuncInt(showBattery, bool);
+createSaveFuncInt(presetButtonCount, byte);
+createSaveFuncInt(disableControlDriving, bool);
+
+// NVS can hand back a value written by other firmware or a corrupt key, so clamp here rather
+// than at every call site — callers index profilePressures[] with the result.
+int getPresetCount()
+{
+    int count = (int)getpresetButtonCount();
+    if (count < 1)
+        count = 1;
+    if (count > MAX_PROFILE_COUNT)
+        count = MAX_PROFILE_COUNT;
+    return count;
+}
 
 float getBrightnessFloat()
 {
@@ -338,7 +402,9 @@ void applyScreenRotation(byte rotation)
 
     // Use actual LCD dimensions (works for all display sizes)
     // LCD_WIDTH and LCD_HEIGHT are defined in board JSON as compile-time constants
-    if (rotation == 1) {
+    // Rotations 0/2 are portrait (upright, upside down), 1/3 are landscape (both ways),
+    // so the odd bit is what decides whether the resolution is swapped.
+    if (rotation & 1) {
         // Landscape: swap width and height
         lv_display_set_resolution(disp, LCD_HEIGHT, LCD_WIDTH);
     } else {

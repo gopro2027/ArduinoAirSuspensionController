@@ -18,6 +18,7 @@ void beginSaveData()
     _SaveData.wifiSSID.loadString("wifiSSID", "");
     _SaveData.wifiPassword.loadString("wifiPassword", "");
     _SaveData.updateResult.load("updateResult", 0);
+    _SaveData.otaInsecure.load("otaInsecure", false);
 
     if (getupdateMode())
     {
@@ -28,6 +29,7 @@ void beginSaveData()
     _SaveData.maintainPressure.load("maintainPressure", false);
     _SaveData.sensorlessLeveling.load("sensorlessLevel", false);
     _SaveData.airOutOnShutoff.load("airOutOnShutoff", false);
+    _SaveData.ebrakeConnected.load("ebrakeConnected", false);
     _SaveData.heightSensorMode.load("heightSensorMode", false);
     _SaveData.baseProfile.load("baseProfile", 2);
     _SaveData.raiseOnPressure.load("raiseOnPressure", false);
@@ -111,12 +113,14 @@ createSaveFuncInt(riseOnStart, bool);
 createSaveFuncInt(maintainPressure, bool);
 createSaveFuncInt(sensorlessLeveling, bool);
 createSaveFuncInt(airOutOnShutoff, bool);
+createSaveFuncInt(ebrakeConnected, bool);
 createSaveFuncInt(baseProfile, byte);
 createSaveFuncInt(raiseOnPressure, bool);
 createSaveFuncInt(internalReboot, bool);
 createSaveFuncInt(learnPressureSensors, bool);
 createSaveFuncInt(safetyMode, bool);
 createSaveFuncInt(updateMode, bool);
+createSaveFuncInt(otaInsecure, bool);
 
 bool getheightSensorMode()
 {

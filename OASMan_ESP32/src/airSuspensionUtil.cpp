@@ -14,6 +14,8 @@ Adafruit_ADS1115 ADS1115A;
 Adafruit_ADS1115 ADS1115B;
 Adafruit_ADS1115 ADS1115C;
 Adafruit_ADS1115 ADS1115D;
+bool ADS1115A_exists;
+bool ADS1115B_exists;
 bool ADS1115C_exists;
 bool ADS1115D_exists;
 
@@ -46,20 +48,21 @@ Wheel *getWheel(int i)
 
 void initializeADS()
 {
+    // A or B missing no longer reboots; their inputs just read 0 instead (see InputType::analogRead)
     if (!ADS1115A.begin(ADS_A_ADDRESS))
     {
+        ADS1115A_exists = false;
         Serial.println(F("Failed to initialize ADS A (pressure sensors)"));
-#if ADS_MOCK_BYPASS == false
-        ESP.restart();
-#endif
+    } else {
+        ADS1115A_exists = true;
     }
 
     if (!ADS1115B.begin(ADS_B_ADDRESS))
     {
+        ADS1115B_exists = false;
         Serial.println(F("Failed to initialize ADS B (height sensors)"));
-#if ADS_MOCK_BYPASS == false
-        ESP.restart();
-#endif
+    } else {
+        ADS1115B_exists = true;
     }
 
     if (!ADS1115C.begin(ADS_C_ADDRESS))
@@ -90,6 +93,8 @@ void initializeADS()
 void setupManifold()
 {
     initializeADS();
+    motionDetectInit(); // optional IMU, ignored if not found
+    gpsInit();          // v5 onboard GPS, ignored until it sends valid NMEA
 
 #if SIX_VALVE_MANIFOLD == false
 
@@ -126,6 +131,7 @@ const int ebrakeSampleSize = AIR_OUT_ON_SHUTOFF_DOUBLE_LOCK_MODE == true ? 2 : 2
 bool ebrakeHistory[ebrakeSampleSize];
 int ebrakeCounter = 0;
 bool ebrakeOn = false;
+unsigned long ebrakeOnSince = 0;
 
 InputType *ebrakeWire;
 void ebrakeWireSetup()
@@ -138,6 +144,8 @@ void ebrakeWireLoop()
     // when e brake is not engaged, the 3.3v through the 10k resistor goes to the esp32. That means we get a high reading when ebrake is off. When ebrake is on, we get a low reading
     bool previousReading = ebrakeOn;
     sampleReading(ebrakeOn, ebrakeWire->digitalRead() == LOW, ebrakeHistory, ebrakeCounter, ebrakeSampleSize);
+    if (ebrakeOn && !previousReading)
+        ebrakeOnSince = millis();
 
 #if ENABLE_AIR_OUT_ON_SHUTOFF
 #if AIR_OUT_ON_SHUTOFF_DOUBLE_LOCK_MODE
@@ -175,6 +183,11 @@ bool isEBrakeOn()
     return ebrakeOn;
 }
 
+bool isEBrakeOnFor(unsigned long ms)
+{
+    return isEBrakeOn() && millis() - ebrakeOnSince >= ms;
+}
+
 #else
 
 void ebrakeWireSetup()
@@ -187,6 +200,10 @@ bool isEBrakeOn()
 {
     return false;
 }
+bool isEBrakeOnFor(unsigned long ms)
+{
+    return false;
+}
 
 #endif
 
@@ -194,51 +211,64 @@ bool isEBrakeOn()
 
 #pragma region speed_detection
 
-// TODO: Implement GPS functionality
-bool gps_exists = false;
-int getVehicleSpeed() {
-    return 0;
+#define GPS_STOPPED_DWELL_MS 5000   // gps must read <= 1mph this long to count as stopped
+#define ACC_OFF_PARKED_DWELL_MS 3000 // must stay under AIR_OUT_AFTER_SHUTDOWN_MS or fall on shutdown never sees the car as off
+#define EBRAKE_PARKED_DWELL_MS 5000
+
+enum GpsMotionState
+{
+    GPS_MOTION_UNKNOWN, // no gps, bad fix, 1-3mph, or not stopped long enough yet
+    GPS_MOTION_MOVING,
+    GPS_MOTION_STOPPED
+};
+
+// good gps fix: > 3mph is moving, <= 1mph for GPS_STOPPED_DWELL_MS is stopped
+static GpsMotionState getGPSMotionState() {
+    static unsigned long gpsStoppedSince = 0;
+    if (!gpsExists() || !gpsHasAccurateFix()) {
+        gpsStoppedSince = 0;
+        return GPS_MOTION_UNKNOWN;
+    }
+    int speed = gpsGetSpeedMph();
+    if (speed > 3) {
+        gpsStoppedSince = 0;
+        return GPS_MOTION_MOVING;
+    }
+    if (speed > 1) {
+        gpsStoppedSince = 0;
+        return GPS_MOTION_UNKNOWN; // if it's bewteen 1 and 3 just say unknown so it can get external secondary checks try to confirm instead. Essentially the thinking is GPS_MOTION_MOVING is the strictest 'we know we are driving' and GPS_MOTION_UNKNOWN is the general 'we just can't tell from the gps, do further checks to confirm'
+    }
+    if (gpsStoppedSince == 0)
+        gpsStoppedSince = millis();
+    return millis() - gpsStoppedSince >= GPS_STOPPED_DWELL_MS ? GPS_MOTION_STOPPED : GPS_MOTION_UNKNOWN;
 }
-bool isGPSCurrentlyAccurate() { // this will error on the side of caution, so we can always be sure our gps readings are accurate/safe
-    return true;
+
+// Not moving (or barely moving). Checks the most accurate source available: GPS -> IMU -> acc/ebrake. This should NOT be used when we need 100% certainty that the vehicle is parked.
+bool isVehicleInAStableState() {
+
+    // When the GPS is working, we trust the accuracy of this the most in regards to whether the vehicle is at a safe state to execute slightly unsafe functions.
+    GpsMotionState gps = getGPSMotionState();
+    if (gps != GPS_MOTION_UNKNOWN) {
+        // gps is either moving or stopped with certainty, so return the result of the gps check
+        return gps == GPS_MOTION_STOPPED;
+    }
+
+    // When the GPS is uncertain, we here trust the IMU to give us a more accurate result.
+    if (motionImuPresent()) {
+        return motionImuSaysStationary(); // Simply return the result of the imu
+    }
+
+    // No GPS/IMU (v4 and older): stable bags on all corners means it's safe to make accurate adjustments. // was: also required isVehicleDefinitelyParked(false)
+    return areAllWheelsStable();
 }
 
-// This function should not be used as a trigger on it's own, it should only be used as a check upon user interaction.
-// 'dontTrustEBrakeAlone' will make it so it skips the ebrake check by ittself, because in a stricter moder we may not want to trust only the ebrake
-// 'requireBothAccAndEbrake' will make it so it requires both the accessory wire and the ebrake to be on to return true. GPS will still return true on it's own tho if it is working. 
-bool isVehicleParked(bool dontTrustEBrakeAlone, bool requireBothAccAndEbrake_or_GPS) {
-
-    if (requireBothAccAndEbrake_or_GPS) {
-        dontTrustEBrakeAlone = true; // we are pairing both the acc and ebrake together, so skip the single ebrake check.
-    }
-        
-    // pretty simple, if gps is working and we are moving less than 3mph, we will assume we are parked. This is highly reliable since we have essentially 100% accuracy knowing if the gps is working or not.
-    if (gps_exists && isGPSCurrentlyAccurate()) {
-        if (getVehicleSpeed() < 4) {
-            return true; // vehicle is parked if less than 5mph
-        } else {
-            return false; // vehicle is moving more than 5mph, so it is not parked.
-        }
-    }
-
-    // don't trust e-brake if we are in strict mode
-    if (dontTrustEBrakeAlone == false) {
-        // ebrake is slightly less of a reliable source of whether or not the vehicle is parked because it is highly likely a user may try to bypass it, so we put it after the gps check.
-        if (isEBrakeOn()) { //I consider this safe because for isEBrakeOn to return true, it must have been on for at least 2 seconds. 
-            return true; // if the ebrake is on, we can assume the vehicle is parked
-        }
-        if (!isEBrakeOn()) {
-            // ebrake being disengaged doesn't necessarily mean the vehicle is driving or parked, it could be either, so don't return anything here.
-        }
-    }
-
-    #if ACCESSORY_WIRE_FUNCTIONALITY
-    // We can assume that if the vehicle is off, it is parked, and if it is on, it is not parked.
-    return isVehicleOn() == false && (requireBothAccAndEbrake_or_GPS == true ? isEBrakeOn() : true);
-    #endif
-
-    // We don't know basically anything, so return false. This is for v2 firmwares because they don't have acc.
-    return false;
+// 100% certainty checks only: car off for a few seconds and/or ebrake (if connected) pulled for a few seconds. v2 is the only board that will essentially never return true for isVehicleDefinitelyParked or getGPSMotionState, and that is expected.
+bool isVehicleDefinitelyParked(bool requireBothCarOffAndEbrake) {
+    bool carOff = isVehicleOffFor(ACC_OFF_PARKED_DWELL_MS);
+    bool ebrakePulled = getebrakeConnected() && isEBrakeOnFor(EBRAKE_PARKED_DWELL_MS);
+    if (requireBothCarOffAndEbrake)
+        return carOff && ebrakePulled;
+    return carOff || ebrakePulled;
 
 }
 
@@ -258,6 +288,18 @@ bool isAnyWheelActive()
     return false;
 }
 
+bool areAllWheelsStable()
+{
+    for (int i = 0; i < 4; i++)
+    {
+        if (!getWheel(i)->isPressureStable())
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 // function renamed to 'bag stretch'
 static void initPressureGoalWithStretch(byte wheelNum, int goal)
 {
@@ -272,8 +314,13 @@ static void initPressureGoalWithStretch(byte wheelNum, int goal)
         goal > w->getSelectedInputValue() && // only run if we are airing up
         w->getSelectedInputValue() < belowP) // only run if the current pressure is below the AirUpBagStretchTriggerBelowPressure
     {
-        w->initPressureGoal(goal + unroll, true, [w, goal]()
+        bool reachable = w->initPressureGoal(goal + unroll, true, [w, goal]()
                             { w->initPressureGoal(goal); }); //this could technically be initPressureGoalWithStretch (recursive) but with a chance of an infinite loop, so we will go straight to initPressureGoal for now unless we want to add more functionality and failsafe checks to initPressureGoalWithStretch in the future
+        if (reachable == false)
+        {
+            // The goal + unroll is probably higher than the max pressure or something, so just go to the goal directly as if unroll didn't exist.
+            w->initPressureGoal(goal);
+        }
     }
     else
     {
@@ -295,20 +342,29 @@ void loadProfileAirUp(int profileIndex)
     initPressureGoalWithStretch(WHEEL_REAR_DRIVER, p.pressure[WHEEL_REAR_DRIVER]);
 }
 
-void airOutWithSafetyCheck()
+#define AIR_OUT_ON_SHUTOFF_GIVE_UP_MS 30000 // stop retrying this long after key-off so it can't air out unexpectedly later
+
+// returns true once there is nothing left to do (aired out, feature off, or gave up), false if the safety checks aren't met yet so the caller retries
+bool tryAirOutOnShutoff()
 {
 #if ENABLE_AIR_OUT_ON_SHUTOFF
 #if !AIR_OUT_ON_SHUTOFF_DOUBLE_LOCK_MODE
-    // regarding the second parameter, true means we require both the accessory wire and the ebrake to be on to return true. This function already executes within the acc being off, but we need that double check of the ebrake also being enabled. If we didn't have the hard ebrake check then this would always return true because the acc is off, but we want to be extremely strict here and verify that both the car is off and the ebrake is pulled. (GPS will still return true on it's own tho if it is enabled)
-    if (isVehicleParked(true, true))
+    if (!getairOutOnShutoff() || isVehicleOffFor(AIR_OUT_ON_SHUTOFF_GIVE_UP_MS))
     {
-        if (getairOutOnShutoff())
-        {
-            loadProfileAirUp(0); // packet 0 should be the lowest setting!
-        }
+        return true;
     }
+    // The first call to isVehicleInAStableState is mostly redundant and mostly only acts as an additional safety check on the boards with more safety support like the v5.
+    // This mostly is reliant on the second isVehicleDefinitelyParked(true) which verifies that both the car is off and ebrake is pulled for a few seconds.
+    // So this feature (shutdown on air out) is only really intended to work on v4+ boards, since v3 doesn't have ebrake input and v2 doesn't have acc wire input.
+    if (isVehicleInAStableState() && isVehicleDefinitelyParked(true))
+    {
+        loadProfileAirUp(0); // packet 0 should be the lowest setting!
+        return true;
+    }
+    return false;
 #endif
 #endif
+    return true;
 }
 
 #pragma endregion
@@ -316,10 +372,16 @@ void airOutWithSafetyCheck()
 #pragma region accessory_wire
 
 bool vehicleOn = true; // want this to be true to begin so it sets the current time first thing so it knows it was on and doesn't run the off routine first.
+unsigned long vehicleOffSince = 0;
 unsigned long lastTimeLive = 0;
 bool isVehicleOn()
 {
     return vehicleOn;
+}
+
+bool isVehicleOffFor(unsigned long ms)
+{
+    return !vehicleOn && millis() - vehicleOffSince >= ms;
 }
 
 bool isKeepAliveTimerExpired()
@@ -355,10 +417,15 @@ const int accessoryWireSampleSize = 5;
 bool vehicleOnHistory[accessoryWireSampleSize];
 int vehicleOnCounter = 0;
 bool hasJustShutoff = true;
+bool airOutOnShutoffPending = false; // retried every loop while the car stays off, until the safety checks pass
 void accessoryWireLoop()
 {
     bool previousVehicleOn = vehicleOn;
+#if BOARD_ALWAYS_ON_ACC_UNUSED_USE_BT_CONN_AS_VEHICLE_ON
+    sampleReading(vehicleOn, getBLEConnectedClientCount() > 0, vehicleOnHistory, vehicleOnCounter, accessoryWireSampleSize);
+#else
     sampleReading(vehicleOn, accessoryWire->digitalRead() == HIGH, vehicleOnHistory, vehicleOnCounter, accessoryWireSampleSize);
+#endif
     if (isVehicleOn())
     {
         if (previousVehicleOn == false) {
@@ -367,9 +434,12 @@ void accessoryWireLoop()
         // accessory wire is supplying 12v (car on)
         notifyKeepAlive();
         hasJustShutoff = false;
+        airOutOnShutoffPending = false;
     }
     else
     {
+        if (previousVehicleOn)
+            vehicleOffSince = millis();
         // vehicle is off... first check if 5 seconds have passed
         if (isKeepAliveTimeReadyForShutdownRoutine())
         {
@@ -377,12 +447,40 @@ void accessoryWireLoop()
             if (hasJustShutoff == false)
             {
                 hasJustShutoff = true;
-                // actually check if air out code is enabled and do as asked
-                airOutWithSafetyCheck();
+                airOutOnShutoffPending = true;
                 getAuxillaryOutput()->setDoShutdownEvent(true);
             }
         }
+        // actually check if air out code is enabled and do as asked, keeps retrying since the car may not be stationary/parked yet (ex: bags still settling)
+        if (airOutOnShutoffPending && tryAirOutOnShutoff())
+        {
+            airOutOnShutoffPending = false;
+        }
     }
+#if BOARD_ALWAYS_ON_ACC_UNUSED_USE_BT_CONN_AS_VEHICLE_ON
+    // vehicle on/off is driven by bluetooth connectivity, so keep the accessory output latched high
+    outputKeepESPAlive->digitalWrite(HIGH);
+#else
+    // acc off with a low battery for a while, shut down to protect the battery (overrides bluetooth keep alive)
+    static unsigned long lowBatterySince = 0;
+    uint16_t batteryMv = getBatteryMilliVolts();
+    if (!isVehicleOn() && batteryMv > 0 && batteryMv < BATTERY_SHUTDOWN_MV)
+    {
+        if (lowBatterySince == 0)
+        {
+            lowBatterySince = millis();
+        }
+        else if (millis() - lowBatterySince > BATTERY_SHUTDOWN_DELAY_MS)
+        {
+            Serial.printf("Low battery shutdown (%u mV)\n", batteryMv);
+            forceShutoff = true;
+        }
+    }
+    else
+    {
+        lowBatterySince = 0;
+    }
+
     if (isKeepAliveTimerExpired() || forceShutoff)
     {
         Serial.println("Shutting down");
@@ -393,6 +491,7 @@ void accessoryWireLoop()
     {
         outputKeepESPAlive->digitalWrite(HIGH);
     }
+#endif
     forceShutoff = false;
 }
 
@@ -406,6 +505,38 @@ void accessoryWireLoop()
     vehicleOn = true;
 }
 #endif
+
+#pragma endregion
+
+#pragma region battery_voltage
+
+#ifdef BATTERY_VOLTAGE_PIN
+const int batteryVoltageSampleSize = 10; // called every 100ms, so a 1 second average
+float batteryVoltageHistory[batteryVoltageSampleSize];
+int batteryVoltageCounter = 0;
+float batteryMilliVolts = 0; // stays 0 until the first full average
+#endif
+
+void batteryVoltageLoop()
+{
+#ifdef BATTERY_VOLTAGE_PIN
+    sampleReading(batteryMilliVolts, analogReadMilliVolts(BATTERY_VOLTAGE_PIN) / BATTERY_VOLTAGE_DIVIDER_RATIO, batteryVoltageHistory, batteryVoltageCounter, batteryVoltageSampleSize);
+#endif
+}
+
+// Smoothed vehicle battery mV, or 0 when the board has no sense pin or the reading is broken
+uint16_t getBatteryMilliVolts()
+{
+#ifdef BATTERY_VOLTAGE_PIN
+    if (batteryMilliVolts < BATTERY_MIN_VALID_MV)
+    {
+        return 0;
+    }
+    return (uint16_t)batteryMilliVolts;
+#else
+    return 0;
+#endif
+}
 
 #pragma endregion
 

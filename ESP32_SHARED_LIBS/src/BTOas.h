@@ -21,7 +21,7 @@ enum BTOasIdentifier
     CALIBRATE = 13,
     STARTWEB = 14,
     ASSIGNRECEPIENT = 15,
-    MESSAGE = 16,
+    // 16 retired (formerly MessagePacket); do not reuse
     SAVECURRENTPRESSURESTOPROFILE = 17,
     PRESETREPORT = 18,
     GETCONFIGVALUES = 21,
@@ -58,7 +58,8 @@ enum ConfigFlagsBit
     CONFIG_HEIGHT_SENSOR_MODE = 3,
     CONFIG_SAFETY_MODE = 4,
     CONFIG_AI_STATUS_ENABLED = 5, // retired: manifold/controller no longer use it; bit reserved (mobile app may still read it). Do not reuse.
-    CONFIG_SENSORLESS_LEVELING = 6
+    CONFIG_SENSORLESS_LEVELING = 6,
+    CONFIG_EBRAKE_CONNECTED = 7 // off = ebrake wire not plugged in, manifold ignores the ebrake input
 };
 
 enum AuthResult
@@ -169,10 +170,16 @@ struct BTOasPacket
 
 #define BTOAS_PACKET_SIZE sizeof(BTOasPacket)
 
+// StatusPacket layout. Pressures use args16 slots WHEEL_* (0-3) and _TANK_INDEX (4), arg bytes 0-9
+#define _STATUS_AI_PERCENTAGE_INDEX 10 // args8 slot (arg byte 10) for AI percentage
+#define _STATUS_RESERVED_INDEX 11      // args8 slot (arg byte 11), reserved, formerly AIReadyBittset
+#define _STATUS_BITTSET_INDEX 3        // args32 slot (arg bytes 12-15) for the StatusPacketBittset flags
+#define _STATUS_BATTERY_MV_INDEX 8 // args16 slot (arg bytes 16-17) for manifold battery mV, 0 = no reading (older manifolds always send 0)
+
 // Outgoing packets
 struct StatusPacket : BTOasPacket
 {
-    StatusPacket(float WHEEL_FRONT_PASSENGER_PRESSURE, float WHEEL_REAR_PASSENGER_PRESSURE, float WHEEL_FRONT_DRIVER_PRESSURE, float WHEEL_REAR_DRIVER_PRESSURE, float TANK_PRESSURE, uint32_t bittset, uint8_t AIPercentage);
+    StatusPacket(float WHEEL_FRONT_PASSENGER_PRESSURE, float WHEEL_REAR_PASSENGER_PRESSURE, float WHEEL_FRONT_DRIVER_PRESSURE, float WHEEL_REAR_DRIVER_PRESSURE, float TANK_PRESSURE, uint32_t bittset, uint8_t AIPercentage, uint16_t batteryMilliVolts);
 };
 
 struct PresetPacket : BTOasPacket
@@ -189,11 +196,6 @@ struct AssignRecipientPacket : BTOasPacket
 struct IdlePacket : BTOasPacket
 {
     IdlePacket();
-};
-
-struct MessagePacket : BTOasPacket
-{
-    MessagePacket(short recipient, std::string message);
 };
 
 // Incoming packets
@@ -248,11 +250,18 @@ struct ResetAIPacket : BTOasPacket
 {
     ResetAIPacket();
 };
+#define WIFI_SSID_MAX_LEN 32     // 802.11 SSID limit
+#define WIFI_PASSWORD_MAX_LEN 64 // WPA passphrase is 8-63 chars; 64 = raw hex PSK
+// StartwebPacket args: SSID + NUL, password + NUL, then the insecure flag; was a 50/50 split
+#define STARTWEB_PASSWORD_INDEX (WIFI_SSID_MAX_LEN + 1)                                    // 33
+#define STARTWEB_INSECURE_FLAG_INDEX (STARTWEB_PASSWORD_INDEX + WIFI_PASSWORD_MAX_LEN + 1) // 98; 1 = allow a one-time insecure HTTP update (was 49)
 struct StartwebPacket : BTOasPacket
 {
     StartwebPacket(String ssid, String password);
     String getSSID();
     String getPassword();
+    void setAllowInsecure(bool allow);
+    bool getAllowInsecure();
 };
 struct ConfigValuesPacket : BTOasPacket
 {

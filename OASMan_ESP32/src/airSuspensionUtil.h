@@ -10,6 +10,9 @@
 #include "sampleReading.tcc"
 #include "components/rf_receiver.h"
 #include <FastLED.h>
+#include "board_version.h"
+#include "components/motion_detect.h"
+#include "components/gps.h"
 
 extern InputType *pressureInputs[5];
 extern Manifold *manifold;
@@ -23,6 +26,9 @@ extern Adafruit_ADS1115 ADS1115A;
 extern Adafruit_ADS1115 ADS1115B;
 extern Adafruit_ADS1115 ADS1115C;
 extern Adafruit_ADS1115 ADS1115D;
+extern bool ADS1115A_exists;
+extern bool ADS1115B_exists;
+extern bool ADS1115D_exists;
 
 Manifold *getManifold();
 Compressor *getCompressor();
@@ -31,6 +37,7 @@ Wheel *getWheel(int i);
 void initializeADS();
 void setupManifold();
 bool isAnyWheelActive();
+bool areAllWheelsStable();
 void loadProfileAirUp(int profileIndex);
 void accessoryWireSetup();
 void accessoryWireLoop();
@@ -39,12 +46,18 @@ void ebrakeWireLoop();
 bool isEBrakeOn();
 void notifyKeepAlive();
 bool isVehicleOn();
-bool isVehicleParked(bool dontTrustEBrakeAlone = false, bool requireBothAccAndEbrake_or_GPS = false);
+bool isVehicleInAStableState();
+bool isVehicleDefinitelyParked(bool requireBothCarOffAndEbrake);
+bool isVehicleOffFor(unsigned long ms);
+bool isEBrakeOnFor(unsigned long ms);
 bool isKeepAliveTimerExpired();
+void batteryVoltageLoop();
+uint16_t getBatteryMilliVolts();
 namespace PressureSensorCalibration
 {
     void learnPressureSensorsRoutine();
 }
 
 void setupLEDs();
+extern int getBLEConnectedClientCount();                       // defined in ble.h
 #endif

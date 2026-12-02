@@ -22,9 +22,12 @@
 
 // maintain pressure tunables
 #define MAINTAIN_PRESSURE_MIN_ACTIVATION_PSI 10 // the minimum pressure that maintain pressure will ever even try to go to 
-#define MAINTAIN_PRESSURE_THRESHOLD_PSI 10 // how divergent the current pressure has to be (lower than the selected pressure) before it will try to air up
+#define ANTI_LEAK_THRESHOLD_PSI 10 // drop below target that airs up immediately, even while driving // was: MAINTAIN_PRESSURE_THRESHOLD_PSI
 #define MAINTAIN_PRESSURE_MIN_ACTIVATION_LEVEL 1 // the minimum height that maintain level will ever even try to go to
-#define MAINTAIN_PRESSURE_THRESHOLD_LEVEL 5 // how divergent the current height has to be (lower than the selected height) before it will try to air up
+#define ANTI_LEAK_THRESHOLD_LEVEL 7 // drop below target (height %) that airs up immediately // was: MAINTAIN_PRESSURE_THRESHOLD_LEVEL 5
+#define MAINTAIN_STABLE_THRESHOLD_PSI 5 // deviation (either direction) corrected once the vehicle is stationary
+#define MAINTAIN_STABLE_THRESHOLD_LEVEL 5 // same as above for height sensor mode
+#define ANTI_LEAK_CONFIRM_MS 3000 // reading must stay below the anti-leak line this long before airing up (filters bumps)
 
 
 // Set this to true if you want to enable this feature. Requires compiling both the board and manifold.
@@ -164,8 +167,17 @@ Wiring for 6 valve manifold on the boards valve connector. This will be the same
 #define pressureSensorInput1 new InputType(3, &ADS1115A)             // ADSA/3   Previous: D35/A3      Default: pressureInputRearPassenger
 #define pressureSensorInput2 new InputType(2, &ADS1115A)             // ADSA/2   Previous: D34/A2      Default: pressureInputFrontDriver
 #define pressureSensorInput3 new InputType(1, &ADS1115A)             // ADSA/1   Previous: D39/VN/A7   Default: pressureInputRearDriver
-#define pressureSensorInput4_directesp32 new InputType(32, INPUT)    // D32/A0, pressure sensor        Default: pressureInputTank
-#define pressureSensorInput4_adsd1115d new InputType(0, &ADS1115D)   // ADSD/0, tank pressure sensor on 4.2 boards   Default: pressureInputTank
+#ifdef BOARD_VERSION_5
+#define pressureSensorInput4 new InputType(0, &ADS1115D)             // ADSD/0, v5 only (GPIO32 is GPS TX)   Default: pressureInputTank
+#define HW_VERSION_PIN 39                                            // D39/VN, board revision divider, see board_version.cpp
+#define BATTERY_VOLTAGE_PIN 36                                       // D36/VP, vehicle 12v sense
+#define BATTERY_VOLTAGE_DIVIDER_RATIO (62.0f / 532.0f)               // R139 470k / R140 62k
+#define GPS_RX_PIN 32                                                // D32, ESP32 receives from U22 ATGM332D TXD
+#define GPS_TX_PIN 4                                                 // D4, ESP32 transmits to U22 ATGM332D RXD
+#define GPS_BAUD 9600                                                // ATGM332D factory default NMEA baud
+#else
+#define pressureSensorInput4 new InputType(32, INPUT)                // D32/A0, pressure sensor        Default: pressureInputTank
+#endif
 
 /* Compressor/tank */
 #define compressorRelayPin new InputType(13, OUTPUT) // D13, solenoid
@@ -177,6 +189,16 @@ Wiring for 6 valve manifold on the boards valve connector. This will be the same
 #define outputKeepAlivePin new InputType(12, OUTPUT) // D12, output high while accessory input is low to keep input on. Should always output high while accessory is on. Output low when accessory is low to turn off system.
 #define accessoryInput new InputType(35, INPUT)      // D35 because it's adc1 input only //D14, digital in high or low. 0 = acc on, 1 = acc off (it's on a pullup resistor)
 #define SYSTEM_SHUTOFF_TIME_M 15                     // 15 minutes
+
+/* Vehicle battery voltage (boards with a battery sense pin only) */
+#define BATTERY_MIN_VALID_MV 6000              // below this the sense circuit is broken, report 0 and skip protections
+#define BATTERY_SHUTDOWN_MV 11800              // acc off and below this for BATTERY_SHUTDOWN_DELAY_MS shuts the system down
+#define BATTERY_SHUTDOWN_DELAY_MS 30000
+#define COMPRESSOR_MIN_START_BATTERY_MV 11500  // compressor won't start below this
+#define COMPRESSOR_MIN_RUN_BATTERY_MV 10500    // running compressor pauses below this
+#define COMPRESSOR_LOW_VOLTAGE_PAUSE_MS 30000
+#define BOARD_ALWAYS_ON_ACC_UNUSED_USE_BT_CONN_AS_VEHICLE_ON false     // if true, bluetooth connectivity will be used to determine if the vehicle is on or off.
+                                                     // if false, the accessory wire will be used instead
 
 /* E Brake Wire */
 #define ebrakeInput new InputType(34, INPUT)
@@ -232,7 +254,9 @@ Wiring for 6 valve manifold on the boards valve connector. This will be the same
 
 // LED Configuration
 #define LED_PIN     16
-#define LED_NUM    6        // Change this if you add more LEDs
+#ifndef LED_NUM
+#define LED_NUM    4        // Change this if you add more LEDs
+#endif
 #define LED_TYPE    SK6812
 #define LED_COLOR_ORDER GRB
 

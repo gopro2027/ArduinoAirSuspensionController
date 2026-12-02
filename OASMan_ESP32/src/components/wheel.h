@@ -41,6 +41,8 @@ private:
     unsigned long slValvesClosedSince = 0; // when all valves last became closed (0 = a valve is open)
     bool slBaselineCaptured = false;       // captured the baseline once for the current valve-close event
     byte directlySetPressure = 0; // This is the 'real' pressure that is read after any valve movement. This is our 'expected' pressure in a sense. This is tracked by the sensorlessCaptureBaseline and is only usable when slBaselineCaptured is true.
+    unsigned long mpLowSince = 0; // maintain anti-leak: when the reading first fell below the leak line (0 = not below)
+    void trackParked();
 
     void goalRoutine();
     // Fine precision phase: short valve bursts to the exact pressure. True = landed on goal.
@@ -57,6 +59,8 @@ private:
     uint8_t manualFlowBag = 0, manualFlowTank = 0;
     SOLENOID_AI_INDEX manualAiIndex = AI_MODEL_UNDEFINED;
     void maintainPressure();
+    bool antiLeak(bool heightMode, int minActivation, float current);
+    void maintainSettledBaseline(bool heightMode, int minActivation, float current);
     void heightsensorlessLevelling();
     void pressureCaptureBaseline();
     void nullifySensorlessBaseline();
@@ -65,7 +69,6 @@ private:
     bool onlyAirUp = false;
     std::function<void()> onPressureGoalComplete;
     void trackPressureStability();
-    bool isPressureStable();
 
     float readLevelSensorNormalized();
     bool haveValvesBeenClosedForSomeTime(uint32_t additionalTimeMS = 0);
@@ -80,6 +83,7 @@ public:
     float readLevelSensorRaw();
     float getSelectedInputValue();
     bool isActive();
+    bool isPressureStable();
     Solenoid *getInSolenoid();
     Solenoid *getOutSolenoid();
     InputType *getPressurePin();
@@ -90,4 +94,5 @@ float readPinPressure(InputType *pin, bool heightMode);
 void setupWheelLockSem();
 
 extern Manifold *getManifold(); // defined in airSuspensionUtil.h
+extern bool isVehicleOn();      // defined in airSuspensionUtil.h
 #endif

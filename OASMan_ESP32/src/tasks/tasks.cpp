@@ -2,6 +2,7 @@
 #include "airSuspensionUtil.h"
 #include "manifoldSaveData.h"
 #include "aiPressureUtil.h"
+#include "components/motion_detect.h"
 
 bool bp32ServiceStarted = false;
 
@@ -100,6 +101,16 @@ void task_wheel(void *parameters)
     }
 }
 
+void task_motion(void *parameters)
+{
+    for (;;)
+    {
+        motionDetectLoop(); // returns right away without an IMU
+        gpsLoop();          // does nothing on boards without GPS
+        delay(33); // ~30Hz
+    }
+}
+
 void task_trainAI(void *parameters)
 {
     trainOffsetModels(); // boot: refit all 4 from stored samples
@@ -177,6 +188,18 @@ void setup_tasks()
         NULL,
         1000,
         NULL);
+
+    // IMU + GPS moving/parked detection Task, only if an IMU was found at boot or the board has GPS
+    if (motionImuPresent() || gpsSupported())
+    {
+        xTaskCreate(
+            task_motion,
+            "Motion IMU GPS",
+            512 * 4,
+            NULL,
+            1000,
+            NULL);
+    }
 
     //  Train AI Task
     xTaskCreate(
