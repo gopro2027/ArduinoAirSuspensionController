@@ -14,7 +14,7 @@ This agent owns **getting new firmware onto users' devices safely** for **OAS-Ma
 - **One endpoint:** `http://oasman-ota.gopro2027.workers.dev/?firmware=<FIRMWARE_RELEASE_NAME>&tag=<installed-tag>`.
 - **Worker logic** (`oasman-ota_worker.js`): validates params → checks/refreshes a 30-min release-JSON cache from the GitHub `releases/latest` API → if installed `tag` == latest tag, returns **`204 No Content`** (device sets `ALREADY_UP_TO_DATE`); otherwise returns **`200` + firmware bytes** (buffered, cached 30 min). Cache version is `v2-buffered` — **note the comment: v1 streamed bodies broke the ESP32 `HTTPClient`.** Binaries are tag-specific and invalidated when the tag changes.
 - **Asset naming:** firmware assets end in `_firmware.bin`; the device's `FIRMWARE_RELEASE_NAME` (e.g. `manifold_v4`, `controller_ws2p8`) selects which.
-- **Two more workers** proxy GitHub for the web flasher: `githubreleaselist-http-proxy_worker.js` and `githubreleasebinary-http-proxy_worker.js`.
+- **One more worker** proxies GitHub release downloads for the web flasher: `githubreleasebinary-http-proxy_worker.js`. (`githubreleaselist-http-proxy`, used by firmware ≤1.1.2, was deleted 2026-12-05.)
 - **Web flasher:** `oasman.dev/flash` (no-code install/update for users).
 - **Build side:** OTA only on builds with `-D OTA_SUPPORTED` (all controller envs; manifold via its path). Release envs (`*_release`) inject `RELEASE_VERSION` / `RELEASE_TAG_NAME` and set `OFFICIAL_RELEASE`. Flowchart: `ESP32_SHARED_LIBS/src/oasman-ota_flowchart.md`.
 
@@ -43,7 +43,7 @@ Any change to `directdownload.*`, the OTA worker, or the proxy workers; any cach
 
 ## Ground-Truth References (hand to LIBRARIAN to mirror)
 - `ESP32_SHARED_LIBS/src/oasman-ota_flowchart.md` (the canonical flow — primary)
-- `ESP32_SHARED_LIBS/src/oasman-ota_worker.js`, `githubreleaselist-*`, `githubreleasebinary-*`
+- `ESP32_SHARED_LIBS/src/oasman-ota_worker.js`, `githubreleasebinary-*`
 - `ESP32_SHARED_LIBS/src/directdownload.{h,cpp}`
 - Arduino `Update` / ESP-IDF OTA: `https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/system/ota.html`
 - Cloudflare Workers + Cache API; GitHub Releases API docs
