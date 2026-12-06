@@ -46,26 +46,28 @@ namespace packetMover
     };
     PacketEntry packets[BTOASPACKETCOUNT];
 
-    // Next queued packet, left in the queue; clear ->taken once it has been sent
-    PacketEntry *peekNextPacket()
+    // Next queued packet for this client, left in the queue; clear ->taken once it has been sent
+    PacketEntry *peekNextPacket(hci_con_handle_t con_handle)
     {
         for (int i = 0; i < BTOASPACKETCOUNT; i++)
         {
-            if (packets[i].taken)
+            if (packets[i].taken && packets[i].con_handle == con_handle)
             {
-                if (gap_get_connection_type(packets[i].con_handle) == GAP_CONNECTION_INVALID)
-                {
-                    packets[i].taken = false; // client is gone, drop its packet
-                    continue;
-                }
-                if (!att_server_can_send_packet_now(packets[i].con_handle))
-                {
-                    continue; // client busy, leave it queued so it doesn't block other clients
-                }
                 return &packets[i];
             }
         }
         return nullptr;
+    }
+
+    void dropPacketsForGoneClients()
+    {
+        for (int i = 0; i < BTOASPACKETCOUNT; i++)
+        {
+            if (packets[i].taken && gap_get_connection_type(packets[i].con_handle) == GAP_CONNECTION_INVALID)
+            {
+                packets[i].taken = false; // client is gone, drop its packet
+            }
+        }
     }
     void sendRestPacket(BTOasPacket *packet, hci_con_handle_t con_handle)
     {
@@ -98,9 +100,10 @@ namespace packetMover
 
 // Based on this file: https://github.com/mo-thunderz/Esp32BlePart2/blob/main/Arduino/BLE_server_2characteristics/BLE_server_2characteristics.ino
 
-#define BLE_PUMP_TICK_MS 10 // one notification per tick at most (was delay(10) between status notifies)
+#define BLE_PUMP_TICK_MS 10 // send requests are re-issued every tick (was delay(10) between status notifies)
 static void blePumpTick(btstack_timer_source_t *timer);
 static btstack_timer_source_t blePumpTimer;
+static void freeNotifySlot(hci_con_handle_t handle);
 
 // Service and characteristic handles
 const static uint16_t status_characteristic_value_handle = ATT_CHARACTERISTIC_66fda100_8972_4ec7_971c_3fd30b3072ac_01_VALUE_HANDLE;
@@ -445,6 +448,7 @@ static void hci_event_handler(uint8_t packet_type, uint16_t channel, uint8_t *pa
             hci_con_handle_t disconnected = hci_event_disconnection_complete_get_connection_handle(packet);
             removeAuthed(disconnected);
             packetMover::clearPacketsForHandle(disconnected);
+            freeNotifySlot(disconnected);
         }
         // don't leave a valve open because the client disconnected mid-hold
         releaseBleHeldValves();
@@ -585,31 +589,98 @@ ConfigValuesPacket buildCurrentConfigValuesPacket()
 
 #define REST_MIN_SPACING_MS 80       // was delay(40) before + delay(40) after each REST packet
 
-static std::vector<hci_con_handle_t> statusPendingClients;
+static unsigned long lastRestSentMs = 0;
 
-// Send at most one notification: a queued REST packet first, else the latest status to one client
-static void sendOneNotification()
+// One per connection; BTstack holds `request` in that connection's list until the callback fires or the connection is gone
+struct NotifySlot
 {
-    static unsigned long lastRestSentMs = 0;
-    unsigned long now = millis();
+    bool used;
+    hci_con_handle_t handle;
+    bool statusPending;
+    btstack_context_callback_registration_t request;
+};
+static NotifySlot notifySlots[MAX_CONNECTIONS];
 
-    packetMover::PacketEntry *entry = packetMover::peekNextPacket();
+static NotifySlot *notifySlotFor(hci_con_handle_t handle)
+{
+    NotifySlot *freeSlot = nullptr;
+    for (NotifySlot &slot : notifySlots)
+    {
+        if (slot.used && slot.handle == handle)
+        {
+            return &slot;
+        }
+        if (!slot.used && freeSlot == nullptr)
+        {
+            freeSlot = &slot;
+        }
+    }
+    if (freeSlot != nullptr)
+    {
+        *freeSlot = {};
+        freeSlot->used = true;
+        freeSlot->handle = handle;
+    }
+    return freeSlot;
+}
+
+static void freeNotifySlot(hci_con_handle_t handle)
+{
+    for (NotifySlot &slot : notifySlots)
+    {
+        if (slot.used && slot.handle == handle)
+        {
+            slot.used = false;
+        }
+    }
+}
+
+// BTstack calls this once the client can take a notification: send its queued REST packet first, else its pending status
+static void notifyCanSend(void *context)
+{
+    NotifySlot *slot = (NotifySlot *)context;
+    if (!slot->used)
+    {
+        return;
+    }
+    unsigned long now = millis();
+    packetMover::PacketEntry *entry = packetMover::peekNextPacket(slot->handle);
     if (entry != nullptr && now - lastRestSentMs >= REST_MIN_SPACING_MS)
     {
         memcpy(rest_characteristic_data, entry->packet.tx(), BTOAS_PACKET_SIZE);
-        att_server_notify(entry->con_handle, rest_characteristic_value_handle, rest_characteristic_data, BTOAS_PACKET_SIZE);
+        att_server_notify(slot->handle, rest_characteristic_value_handle, rest_characteristic_data, BTOAS_PACKET_SIZE);
         entry->taken = false;
         lastRestSentMs = now;
-        return;
     }
-
-    for (auto it = statusPendingClients.begin(); it != statusPendingClients.end(); ++it)
+    else if (slot->statusPending)
     {
-        if (att_server_can_send_packet_now(*it))
+        att_server_notify(slot->handle, status_characteristic_value_handle, status_characteristic_data, BTOAS_PACKET_SIZE);
+        slot->statusPending = false;
+    }
+}
+
+// Ask BTstack for a can-send callback for every client with something to send
+static void requestPendingSends()
+{
+    packetMover::dropPacketsForGoneClients();
+    bool restSpacingOk = millis() - lastRestSentMs >= REST_MIN_SPACING_MS;
+    if (restSpacingOk)
+    {
+        for (packetMover::PacketEntry &entry : packetMover::packets)
         {
-            att_server_notify(*it, status_characteristic_value_handle, status_characteristic_data, BTOAS_PACKET_SIZE);
-            statusPendingClients.erase(it);
-            return;
+            if (entry.taken)
+            {
+                notifySlotFor(entry.con_handle); // unauthed clients get REST replies too (auth result)
+            }
+        }
+    }
+    for (NotifySlot &slot : notifySlots)
+    {
+        if (slot.used && (slot.statusPending || (restSpacingOk && packetMover::peekNextPacket(slot.handle) != nullptr)))
+        {
+            slot.request.callback = &notifyCanSend;
+            slot.request.context = &slot;
+            att_server_request_to_send_notification(&slot.request, slot.handle); // COMMAND_DISALLOWED just means it's already queued
         }
     }
 }
@@ -685,10 +756,17 @@ static void blePumpTick(btstack_timer_source_t *timer)
         StatusPacket statusPacket(getWheel(WHEEL_FRONT_PASSENGER)->getSelectedInputValue(), getWheel(WHEEL_REAR_PASSENGER)->getSelectedInputValue(), getWheel(WHEEL_FRONT_DRIVER)->getSelectedInputValue(), getWheel(WHEEL_REAR_DRIVER)->getSelectedInputValue(), getCompressor()->getTankPressure(), statusBittset, AIPercentage, getBatteryMilliVolts());
 
         memcpy(status_characteristic_data, statusPacket.tx(), BTOAS_PACKET_SIZE);
-        statusPendingClients.assign(authedClients.begin(), authedClients.end()); // a client still pending from last round just gets this newer status
+        for (hci_con_handle_t handle : authedClients)
+        {
+            NotifySlot *slot = notifySlotFor(handle);
+            if (slot != nullptr)
+            {
+                slot->statusPending = true; // a client still pending from last round just gets this newer status
+            }
+        }
     }
 
-    sendOneNotification();
+    requestPendingSends();
 
     btstack_run_loop_set_timer(timer, BLE_PUMP_TICK_MS);
     btstack_run_loop_add_timer(timer);
