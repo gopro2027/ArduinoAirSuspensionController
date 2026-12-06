@@ -46,17 +46,25 @@ namespace packetMover
     };
     PacketEntry packets[BTOASPACKETCOUNT];
 
-    // Next queued packet for this client, left in the queue; clear ->taken once it has been sent
+    // Next queued packet for this client (its auth reply first), left in the queue; clear ->taken once it has been sent
     PacketEntry *peekNextPacket(hci_con_handle_t con_handle)
     {
+        PacketEntry *first = nullptr;
         for (int i = 0; i < BTOASPACKETCOUNT; i++)
         {
             if (packets[i].taken && packets[i].con_handle == con_handle)
             {
-                return &packets[i];
+                if (packets[i].packet.cmd == BTOasIdentifier::AUTHPACKET)
+                {
+                    return &packets[i]; // clients ignore everything until they see auth success
+                }
+                if (first == nullptr)
+                {
+                    first = &packets[i];
+                }
             }
         }
-        return nullptr;
+        return first;
     }
 
     void dropPacketsForGoneClients()
