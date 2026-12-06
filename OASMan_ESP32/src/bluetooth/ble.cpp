@@ -648,14 +648,18 @@ static void notifyCanSend(void *context)
     if (entry != nullptr && now - lastRestSentMs >= REST_MIN_SPACING_MS)
     {
         memcpy(rest_characteristic_data, entry->packet.tx(), BTOAS_PACKET_SIZE);
-        att_server_notify(slot->handle, rest_characteristic_value_handle, rest_characteristic_data, BTOAS_PACKET_SIZE);
-        entry->taken = false;
-        lastRestSentMs = now;
+        if (att_server_notify(slot->handle, rest_characteristic_value_handle, rest_characteristic_data, BTOAS_PACKET_SIZE) == ERROR_CODE_SUCCESS)
+        {
+            entry->taken = false; // on failure it stays queued and the next tick retries
+            lastRestSentMs = now;
+        }
     }
     else if (slot->statusPending)
     {
-        att_server_notify(slot->handle, status_characteristic_value_handle, status_characteristic_data, BTOAS_PACKET_SIZE);
-        slot->statusPending = false;
+        if (att_server_notify(slot->handle, status_characteristic_value_handle, status_characteristic_data, BTOAS_PACKET_SIZE) == ERROR_CODE_SUCCESS)
+        {
+            slot->statusPending = false;
+        }
     }
 }
 
@@ -695,6 +699,15 @@ static void blePumpTick(btstack_timer_source_t *timer)
         Serial.printf("connectedCount: %d\n", connectedCount);
     }
     prevConnectedCount = connectedCount;
+
+    // BTstack thread (IDF main task, 4600 bytes) also runs runReceivedPacket; log each new low in stack headroom
+    static UBaseType_t prevStackHeadroom = 0;
+    UBaseType_t stackHeadroom = uxTaskGetStackHighWaterMark(NULL);
+    if (stackHeadroom != prevStackHeadroom)
+    {
+        Serial.printf("BTstack thread stack headroom (bytes): %u\n", stackHeadroom);
+        prevStackHeadroom = stackHeadroom;
+    }
 
     checkConnectedClients();
 
