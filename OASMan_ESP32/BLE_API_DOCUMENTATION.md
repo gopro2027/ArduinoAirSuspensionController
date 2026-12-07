@@ -663,6 +663,8 @@ RfCommandPacket packet(RF_COMMAND_BUTTON_ASSIGN, RF_BUTTON_A, 2); // Assign butt
 - Bit 4: `CLOCK` - Toggles every 250ms (StatusPacketBittset::CLOCK = 4)
 - Bit 5: `EBRAKE_STATUS_ON` - Emergency brake is on (StatusPacketBittset::EBRAKE_STATUS_ON = 5)
 - Bit 6: `ADJUSTMENT_IN_PROGRESS` - A corner is actively filling/dumping to a target, i.e. `isAnyWheelActive()` (StatusPacketBittset::ADJUSTMENT_IN_PROGRESS = 6)
+- Bit 7: `VEHICLE_STABLE` - `isVehicleInAStableState()`: stable enough to adjust (StatusPacketBittset::VEHICLE_STABLE = 7)
+- Bit 8: `VEHICLE_PARKED` - `isVehicleDefinitelyParked(false)`: car off or ebrake pulled for a few seconds (StatusPacketBittset::VEHICLE_PARKED = 8)
 
 **Parsing Example**:
 
@@ -1055,7 +1057,9 @@ enum StatusPacketBittset {
     TIMER_STATUS_EXPIRED = 3,
     CLOCK = 4,
     EBRAKE_STATUS_ON = 5,
-    ADJUSTMENT_IN_PROGRESS = 6
+    ADJUSTMENT_IN_PROGRESS = 6,
+    VEHICLE_STABLE = 7,
+    VEHICLE_PARKED = 8
 };
 
 enum ConfigFlagsBit {

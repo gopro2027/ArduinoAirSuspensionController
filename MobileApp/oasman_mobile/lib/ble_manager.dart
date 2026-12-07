@@ -89,6 +89,8 @@ class StatusPacketBittset {
   /// isAnyWheelActive() on the manifold: a corner is actively filling/dumping
   /// to a target. The Wireless_Controller shows an "Adjusting" label for this.
   static const int ADJUSTMENT_IN_PROGRESS = 6;
+  static const int VEHICLE_STABLE = 7; // isVehicleInAStableState() on the manifold
+  static const int VEHICLE_PARKED = 8; // isVehicleDefinitelyParked(false) on the manifold
 }
 
 /// STATUSREPORT byte offsets in the 104-byte packet. Mirrors the _STATUS_*_INDEX defines in BTOas.h.
