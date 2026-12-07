@@ -187,8 +187,18 @@ Wiring for 6 valve manifold on the boards valve connector. This will be the same
 
 /* Outputs forced LOW at boot before anything else runs (valves 17,18,19,23,25,26,27,33 on every board + compressor 13 + aux 14). Never add GPIO 12 (keep-alive latch). */
 /* MUST be kept in sync with the solenoid/compressor/aux output pin defines above in this file. */
-#define SAFE_LOW_OUTPUT_MASK ((1UL << 13) | (1UL << 14) | (1UL << 17) | (1UL << 18) | (1UL << 19) | (1UL << 23) | (1UL << 25) | (1UL << 26) | (1UL << 27)) // GPIO 0-31
-#define SAFE_LOW_OUTPUT_MASK_HI (1UL << (33 - 32))                                                                                                     // GPIO 32-39
+#define SAFE_LOW_OUTPUT_MASK /* GPIO 0-31 */ \
+    ((1UL << 13) |   /* compressorRelayPin */ \
+     (1UL << 14) |   /* auxillaryOutputPin */ \
+     (1UL << 17) |   /* v4/v5: solenoidFrontPassengerOutPin, v2-v3: solenoidRearDriverOutPin */ \
+     (1UL << 18) |   /* v4/v5: solenoidFrontPassengerInPin, v2-v3: solenoidRearDriverInPin */ \
+     (1UL << 19) |   /* v4/v5: solenoidRearPassengerInPin, v2-v3: solenoidRearPassengerOutPin */ \
+     (1UL << 23) |   /* v4/v5: solenoidFrontDriverInPin, v2-v3: solenoidRearPassengerInPin */ \
+     (1UL << 25) |   /* v4/v5: solenoidFrontDriverOutPin, v2-v3: solenoidFrontPassengerOutPin */ \
+     (1UL << 26) |   /* v4/v5: solenoidRearDriverOutPin, v2-v3: solenoidFrontDriverInPin */ \
+     (1UL << 27))    /* v4/v5: solenoidRearDriverInPin, v2-v3: solenoidFrontDriverOutPin */
+#define SAFE_LOW_OUTPUT_MASK_HI /* GPIO 32-39 */ \
+    (1UL << (33 - 32)) /* v4/v5: solenoidRearPassengerOutPin, v2-v3: solenoidFrontPassengerInPin */
 
 /* Accessory Wire */
 #define outputKeepAlivePin new InputType(12, OUTPUT) // D12, output high while accessory input is low to keep input on. Should always output high while accessory is on. Output low when accessory is low to turn off system.
