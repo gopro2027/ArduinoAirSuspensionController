@@ -27,6 +27,7 @@
 #define ANTI_LEAK_THRESHOLD_LEVEL 7 // drop below target (height %) that airs up immediately // was: MAINTAIN_PRESSURE_THRESHOLD_LEVEL 5
 #define MAINTAIN_STABLE_THRESHOLD_PSI 5 // deviation (either direction) corrected once the vehicle is stationary
 #define MAINTAIN_STABLE_THRESHOLD_LEVEL 5 // same as above for height sensor mode
+#define MAINTAIN_RETRY_COOLDOWN_MS 5000 // after a failed stationary-maintain init, wait this long before retrying
 #define ANTI_LEAK_CONFIRM_MS 3000 // reading must stay below the anti-leak line this long before airing up (filters bumps)
 
 

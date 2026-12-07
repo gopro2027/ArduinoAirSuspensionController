@@ -39,8 +39,9 @@ private:
     int8_t slSameDirCount = 0;          // signed run-length of same-direction corrections
     // Baseline capture (see Wheel::sensorlessCaptureBaseline())
     unsigned long slValvesClosedSince = 0; // when all valves last became closed (0 = a valve is open)
-    bool slBaselineCaptured = false;       // captured the baseline once for the current valve-close event
-    byte directlySetPressure = 0; // This is the 'real' pressure that is read after any valve movement. This is our 'expected' pressure in a sense. This is tracked by the sensorlessCaptureBaseline and is only usable when slBaselineCaptured is true.
+    bool slBaselineCaptured = false;       // directlySetPressure is valid: set by initPressureGoal, cleared only by a manual valve move // was: captured once per valve-close event
+    byte directlySetPressure = 0; // maintain/sensorless target: the last goal from initPressureGoal, or the settled reading after a manual valve move // was: settled reading after any valve movement
+    unsigned long mpLastFailMs = 0; // maintain stationary tier: last failed initPressureGoal, for the retry cooldown
     unsigned long mpLowSince = 0; // maintain anti-leak: when the reading first fell below the leak line (0 = not below)
     void trackParked();
 
@@ -63,7 +64,6 @@ private:
     void maintainSettledBaseline(bool heightMode, int minActivation, float current);
     void heightsensorlessLevelling();
     void pressureCaptureBaseline();
-    void nullifySensorlessBaseline();
     void markInstability(float current);
 
     bool onlyAirUp = false;
