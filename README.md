@@ -46,6 +46,26 @@ This github repo includes an android app<sup>1</sup> and esp32 code along with s
 **photos** - photos<br>
 <br>
 
+### UI preview (Wireless Controller, for developers):
+The `ui_preview_ws2p8` PlatformIO env builds the real controller UI as a Windows program, drives it through a scripted scenario against a simulated manifold, and saves a screenshot of each step. No board needed. It needs MSYS2 UCRT64 `g++` (`C:\msys64\ucrt64\bin`) on PATH and Pillow for the `py` launcher. From `Wireless_Controller/` in Git Bash:
+```bash
+export PATH="/c/msys64/ucrt64/bin:$PATH"
+```
+
+```bash
+pio run -e ui_preview_ws2p8
+```
+
+```bash
+.pio/build/ui_preview_ws2p8/program.exe preview
+```
+
+```bash
+py tools/ui_preview/to_png.py preview
+```
+The program creates `preview/`, writes a `.ppm` per step (the last command turns them into `.png` plus `contact_sheet.png`), and exits non-zero if any scripted step can't find its widget. Add `--dump` to print every visible text, which helps when scripting new steps. Shims and the simulator live in `Wireless_Controller/tools/ui_preview/`.<br>
+<br>
+
 <br>
 
 <!---

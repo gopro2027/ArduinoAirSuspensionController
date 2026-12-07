@@ -3,3 +3,6 @@
 .vscode/c_cpp_properties.json
 .vscode/launch.json
 .vscode/ipch
+# host UI preview output (pio run -e ui_preview_ws2p8)
+preview/
+*.ppm
