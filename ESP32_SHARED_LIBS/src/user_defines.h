@@ -185,6 +185,11 @@ Wiring for 6 valve manifold on the boards valve connector. This will be the same
 /* Auxillary Output */
 #define auxillaryOutputPin new InputType(14, OUTPUT) // D14, auxillary output
 
+/* Outputs forced LOW at boot before anything else runs (valves 17,18,19,23,25,26,27,33 on every board + compressor 13 + aux 14). Never add GPIO 12 (keep-alive latch). */
+/* MUST be kept in sync with the solenoid/compressor/aux output pin defines above in this file. */
+#define SAFE_LOW_OUTPUT_MASK ((1UL << 13) | (1UL << 14) | (1UL << 17) | (1UL << 18) | (1UL << 19) | (1UL << 23) | (1UL << 25) | (1UL << 26) | (1UL << 27)) // GPIO 0-31
+#define SAFE_LOW_OUTPUT_MASK_HI (1UL << (33 - 32))                                                                                                     // GPIO 32-39
+
 /* Accessory Wire */
 #define outputKeepAlivePin new InputType(12, OUTPUT) // D12, output high while accessory input is low to keep input on. Should always output high while accessory is on. Output low when accessory is low to turn off system.
 #define accessoryInput new InputType(35, INPUT)      // D35 because it's adc1 input only //D14, digital in high or low. 0 = acc on, 1 = acc off (it's on a pullup resistor)

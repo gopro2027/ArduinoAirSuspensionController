@@ -15,6 +15,14 @@
 
 #include <SPIFFS.h>
 #include <esp_core_dump.h>
+#include "soc/gpio_struct.h"
+
+// A crash reboot leaves GPIOs as they were: drive valves/compressor/aux LOW before anything else runs
+static void __attribute__((constructor)) forceOutputsLowAtBoot()
+{
+    GPIO.out_w1tc = SAFE_LOW_OUTPUT_MASK;
+    GPIO.out1_w1tc.val = SAFE_LOW_OUTPUT_MASK_HI; // .val, not the .data bitfield: no read-modify-write on a write-1-to-clear register
+}
 
 // Last crash saved in the coredump flash partition; stays until the next crash overwrites it
 static void printSavedCoreDump()
