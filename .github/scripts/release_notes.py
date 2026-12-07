@@ -157,7 +157,7 @@ def groq_summary(prs, changes):
         return ""
     user = "Pull requests:\n" + ("\n".join("- " + t + " (#" + n + ")" for n, t in prs) or "none") \
         + "\n\nCommits:\n" + ("\n".join("- " + s for s in changes) or "none")
-    payload = {"model": GROQ_MODEL, "temperature": 0.3, "max_tokens": 800,
+    payload = {"model": GROQ_MODEL, "temperature": 0.3, "max_tokens": 4000, "reasoning_effort": "low",  # was: "max_tokens": 800
                "messages": [{"role": "system", "content": SYSTEM_PROMPT},
                             {"role": "user", "content": user}]}
     try:
@@ -165,7 +165,11 @@ def groq_summary(prs, changes):
                                     "Content-Type": "application/json",
                                     "User-Agent": "oasman-release-notes"},
                          payload, timeout=90)
-        text = (resp["choices"][0]["message"].get("content") or "").strip()
+        choice = resp["choices"][0]
+        text = (choice["message"].get("content") or "").strip()
+        if choice.get("finish_reason") == "length":
+            note("groq summary hit max_tokens and was cut off, skipping it")
+            return ""
     except urllib.error.HTTPError as err:
         note("groq request failed: HTTP " + str(err.code) + " " +
              err.read().decode("utf-8", "replace")[:300])
