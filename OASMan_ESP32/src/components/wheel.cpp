@@ -716,7 +716,7 @@ void Wheel::heightsensorlessLevelling() {
         //     continuously for SENSORLESS_LEVEL_PARKED_DWELL_MS.
         //  2. Pressure stable: the reading has stayed within the band for SENSORLESS_LEVEL_PRESSURE_STABLE_MS.
         // Pressure is only readable with valves closed and no fill routine running.
-        bool parkedLongEnough = ((millis() - this->slParkedSince) >= SENSORLESS_LEVEL_PARKED_DWELL_MS); // 1. make sure we are parked for 10 seconds
+        bool parkedLongEnough = ((millis() - this->slParkedSince) >= SENSORLESS_LEVEL_PARKED_DWELL_MS); // 1. make sure we are parked for SENSORLESS_LEVEL_PARKED_DWELL_MS
 
         // Non-moving long enough AND pressure settled long enough AND past cooldown -> evaluate.
         if (parkedLongEnough && 

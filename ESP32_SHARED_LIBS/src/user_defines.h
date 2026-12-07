@@ -12,7 +12,7 @@
 // per-corner pressure change while parked. Correction law: newTarget = 2*current - start.
 // See sensorless levelling block in wheel.cpp.
 #define SENSORLESS_LEVEL_THRESHOLD_PSI 5      // min sustained deviation from baseline before acting
-#define SENSORLESS_LEVEL_PARKED_DWELL_MS 10000 // must be non-moving (parked) at least this long before acting
+#define SENSORLESS_LEVEL_PARKED_DWELL_MS 3000 // must be non-moving (parked) at least this long before acting // was: 10000
 #define SENSORLESS_LEVEL_PRESSURE_STABLE_MS 5000 // pressure must also be stable at least this long before acting
 #define SENSORLESS_LEVEL_STABILITY_BAND_PSI 1  // sample-to-sample wobble allowed while "stable"
 #define SENSORLESS_LEVEL_STABILITY_BAND_LEVEL 2 // sample-to-sample wobble allowed while "stable" for height sensor mode
