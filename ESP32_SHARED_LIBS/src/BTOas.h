@@ -46,7 +46,9 @@ enum StatusPacketBittset
     TIMER_STATUS_EXPIRED, // not really used
     CLOCK,                // not really used
     EBRAKE_STATUS_ON,
-    ADJUSTMENT_IN_PROGRESS // isAnyWheelActive() on the manifold: a corner is actively filling/dumping to a target
+    ADJUSTMENT_IN_PROGRESS, // isAnyWheelActive() on the manifold: a corner is actively filling/dumping to a target
+    VEHICLE_STABLE,         // isVehicleInAStableState() on the manifold
+    VEHICLE_PARKED          // isVehicleDefinitelyParked(false) on the manifold
 };
 
 // User-config flags carried in ConfigValuesPacket (not live status). Single bit / on off config variables can go in here instead of getting a full byte of data

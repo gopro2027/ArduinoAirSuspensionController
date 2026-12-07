@@ -11,6 +11,8 @@
 
 Statusbar globalStatusbar;
 
+extern bool isConnectedToManifold();
+
 // Styling constants
 static const uint32_t STATUSBAR_BG_COLOR = 0x0D0D0D;
 static const uint32_t STATUSBAR_TEXT_COLOR = 0xE0E0E0;
@@ -35,6 +37,7 @@ Statusbar::Statusbar() {
     alertIcon = nullptr;
     adjustmentLabel = nullptr;
     vehicleVoltageLabel = nullptr;
+    motionLabel = nullptr;
     overlay = nullptr;
     pullDownPanel = nullptr;
     batterySection = nullptr;
@@ -58,8 +61,9 @@ Statusbar::Statusbar() {
     cachedBattStr[0] = '\0';
     cachedBattIcon = nullptr;
     cachedBattColor = 0;
-    cachedStatusBits = 0xFF; // Force first update
+    cachedStatusBits = 0xFFFFFFFF; // Force first update // was: 0xFF
     cachedVehicleDeciVolts = 0xFFFF; // Force first update
+    cachedMotionState = -1; // Force first update
 }
 
 void Statusbar::create(lv_obj_t* parent) {
@@ -85,6 +89,14 @@ void Statusbar::create(lv_obj_t* parent) {
     lv_obj_set_style_text_font(alertIcon, getScaledFont(10), 0);
     lv_obj_align(alertIcon, LV_ALIGN_LEFT_MID, padding, 0);
     lv_obj_add_flag(alertIcon, LV_OBJ_FLAG_HIDDEN);
+
+    // Moving/Stable/Parked from the manifold (top left, in the always-hidden alert icon slot)
+    motionLabel = lv_label_create(container);
+    lv_label_set_text(motionLabel, "");
+    lv_obj_set_style_text_font(motionLabel, getScaledFont(10), 0);
+    lv_obj_align(motionLabel, LV_ALIGN_LEFT_MID, padding, 0);
+    lv_obj_add_flag(motionLabel, LV_OBJ_FLAG_HIDDEN);
+    cachedMotionState = -1;
 
     // "Adjustment in progress" text (left side, after the alert icon slot; hidden by default)
     adjustmentLabel = lv_label_create(container);
@@ -403,6 +415,36 @@ void Statusbar::update() {
     updateAlertStatus();
     updateStatusSection();
     updateVehicleBattery();
+    updateMotionStatus();
+}
+
+void Statusbar::updateMotionStatus() {
+    if (!motionLabel) return;
+
+    int state = 0;
+    if (isConnectedToManifold()) {
+        if (statusBittset & (1 << StatusPacketBittset::VEHICLE_PARKED)) state = 3;
+        else if (statusBittset & (1 << StatusPacketBittset::VEHICLE_STABLE)) state = 2;
+        else state = 1;
+    }
+    if (state == cachedMotionState) return;
+    cachedMotionState = state;
+
+    if (state == 0) {
+        lv_obj_add_flag(motionLabel, LV_OBJ_FLAG_HIDDEN);
+        if (adjustmentLabel) lv_obj_align(adjustmentLabel, LV_ALIGN_LEFT_MID, scaledX(8) + scaledX(18), 0);
+        return;
+    }
+
+    static const char* const texts[] = {"", "Moving", "Stable", "Parked"};
+    static const uint32_t colors[] = {0, 0xFF6B6B, 0x4ADE80, 0x60A5FA};
+    lv_label_set_text(motionLabel, texts[state]);
+    lv_obj_set_style_text_color(motionLabel, lv_color_hex(colors[state]), 0);
+    lv_obj_remove_flag(motionLabel, LV_OBJ_FLAG_HIDDEN);
+    if (adjustmentLabel) {
+        lv_obj_update_layout(motionLabel); // need the new text width before aligning next to it
+        lv_obj_align_to(adjustmentLabel, motionLabel, LV_ALIGN_OUT_RIGHT_MID, scaledX(6), 0);
+    }
 }
 
 void Statusbar::updateVehicleBattery() {
@@ -670,7 +712,9 @@ void Statusbar::cleanup() {
     compressorStatusLabel = nullptr;
     vehicleVoltageLabel = nullptr;
     vehicleBatteryStatusLabel = nullptr;
+    motionLabel = nullptr;
     cachedVehicleDeciVolts = 0xFFFF;
+    cachedMotionState = -1;
     visible = false;
     panelOpen = false;
     hasActiveAlert = false;

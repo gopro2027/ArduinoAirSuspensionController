@@ -765,6 +765,14 @@ static void blePumpTick(btstack_timer_source_t *timer)
         {
             statusBittset = statusBittset | (1 << StatusPacketBittset::ADJUSTMENT_IN_PROGRESS);
         }
+        if (isVehicleInAStableState())
+        {
+            statusBittset = statusBittset | (1 << StatusPacketBittset::VEHICLE_STABLE);
+        }
+        if (isVehicleDefinitelyParked(false))
+        {
+            statusBittset = statusBittset | (1 << StatusPacketBittset::VEHICLE_PARKED);
+        }
         if (isKeepAliveTimerExpired())
         {
             statusBittset = statusBittset | (1 << StatusPacketBittset::TIMER_STATUS_EXPIRED);
