@@ -228,7 +228,11 @@
  *-----------*/
 
 /*Enable the log module*/
+#ifdef UI_PREVIEW
+#define LV_USE_LOG 1 /* host UI preview prints LVGL warnings */
+#else
 #define LV_USE_LOG 0
+#endif
 #if LV_USE_LOG
 
     /*How important log should be added:
@@ -238,7 +242,11 @@
     *LV_LOG_LEVEL_ERROR       Only critical issue, when the system may fail
     *LV_LOG_LEVEL_USER        Only logs added by the user
     *LV_LOG_LEVEL_NONE        Do not log anything*/
-    #define LV_LOG_LEVEL LV_LOG_LEVEL_INFO 
+    #ifdef UI_PREVIEW
+    #define LV_LOG_LEVEL LV_LOG_LEVEL_WARN
+    #else
+    #define LV_LOG_LEVEL LV_LOG_LEVEL_INFO
+    #endif
 
     /*1: Print the log with 'printf';
     *0: User need to register a callback with `lv_log_register_print_cb()`*/
@@ -278,8 +286,13 @@
 #define LV_USE_ASSERT_OBJ           0   /*Check the object's type and existence (e.g. not deleted). (Slow)*/
 
 /*Add a custom handler when assert happens e.g. to restart the MCU*/
+#ifdef UI_PREVIEW
+#define LV_ASSERT_HANDLER_INCLUDE <stdlib.h>
+#define LV_ASSERT_HANDLER abort();   /* host UI preview: fail loudly instead of hanging */
+#else
 #define LV_ASSERT_HANDLER_INCLUDE <stdint.h>
 #define LV_ASSERT_HANDLER while(1);   /*Halt by default*/
+#endif
 
 /*-------------
  * Debug
@@ -770,7 +783,7 @@
 
 /*1: Enable system monitor component*/
 /* Dev builds get the FPS/CPU overlay for performance work; compiled out of official releases. */
-#ifdef OFFICIAL_RELEASE
+#if defined(OFFICIAL_RELEASE) || defined(UI_PREVIEW) /* ; was: #ifdef OFFICIAL_RELEASE (preview screenshots shouldn't show a host FPS overlay) */
     #define LV_USE_SYSMON   0
 #else
     #define LV_USE_SYSMON   1 /* ; was: 0 */

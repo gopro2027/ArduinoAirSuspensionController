@@ -201,6 +201,7 @@ extern UpdateStatusRequestPacket util_statusRequestPacket;
 void sendConfigValuesPacket(bool saveToManifold);
 void setManifoldConfigValuesFlag(ConfigFlagsBit configFlagBit, bool value);
 bool isEbrakeConnected();
+bool isMaintainPressureEnabled();
 void onBLEConnectionCompleted();
 
 // returns 0 if none to send

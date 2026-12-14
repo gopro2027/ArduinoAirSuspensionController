@@ -91,6 +91,7 @@ class StatusPacketBittset {
   static const int ADJUSTMENT_IN_PROGRESS = 6;
   static const int VEHICLE_STABLE = 7; // isVehicleInAStableState() on the manifold
   static const int VEHICLE_PARKED = 8; // isVehicleDefinitelyParked(false) on the manifold
+  static const int BASELINE_MISSING = 9; // a corner has no maintain target yet (slBaselineCaptured false)
 }
 
 /// STATUSREPORT byte offsets in the 104-byte packet. Mirrors the _STATUS_*_INDEX defines in BTOas.h.

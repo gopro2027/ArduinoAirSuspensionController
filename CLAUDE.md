@@ -61,6 +61,8 @@ Official firmware is cut by the GitHub Actions workflow `.github/workflows/main.
 
 There is **no firmware unit-test suite** — the `test/` dirs in both PlatformIO projects are empty placeholders. Firmware is verified on-device/bench: build the named env, flash, watch the serial log, observe the valves. The Flutter app has `flutter analyze` and scaffold tests under `test/` (`flutter test`) but no meaningful coverage. Treat a clean build of the affected env(s) + observed on-device behavior as the bar — not a green test run.
 
+**Controller UI changes must be checked with screenshots.** After any change to the LVGL UI (`Wireless_Controller/src/ui/`, `ui_circle/`, `utils/util.cpp`, fonts, styles, layout), run the host UI preview (`ui_preview_ws2p8`; commands in the root README "UI preview" section), open the PNGs of the affected pages and look at them before calling the change done. Check text clipping/overlap, alignment, scaling, colours and landscape. If the changed page or state isn't in the scenario, add a step for it to `tools/ui_preview/preview_main.cpp` (use the simulator in `sim_manifold.cpp` to set up the state). The scenario must still end in `done` with exit code 0. The preview covers ws2p8 only; for board-specific or display-driver changes it doesn't replace building that board's env and checking on hardware.
+
 ## The agent team
 
 This repo uses a team of specialized agents defined in `.claude/agents/` (subagents) with a full roster in `docs/AGENTS.md`. Delegate to them by name or let Claude Code route automatically:
