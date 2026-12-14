@@ -648,10 +648,8 @@ void Wheel::maintainPressure() {
 // Anti-leak tier: returns true while the corner is below the leak line (the parked tier is skipped).
 bool Wheel::antiLeak(bool heightMode, int minActivation, float current)
 {
-    // Target is the settled baseline, or the last goal if the bag never settles (a leaking bag rarely does).
-    int leakTarget = 0;
-    if (this->slBaselineCaptured)                      leakTarget = this->directlySetPressure;
-    else if (haveValvesBeenClosedForSomeTime(10000))   leakTarget = this->pressureGoal;
+    // Only the current target; no pressureGoal fallback, it's stale after a manual move and aired up to an old preset.
+    int leakTarget = this->slBaselineCaptured ? this->directlySetPressure : 0; // was: else pressureGoal after haveValvesBeenClosedForSomeTime(10000)
 
     // Sustained big drop -> air up now, no stability wait. Never vents, never auto-disables.
     if (leakTarget > minActivation && (leakTarget - current /*dif*/) >= (heightMode ? ANTI_LEAK_THRESHOLD_LEVEL : ANTI_LEAK_THRESHOLD_PSI))

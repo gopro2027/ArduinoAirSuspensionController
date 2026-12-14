@@ -275,6 +275,10 @@ bool isEbrakeConnected()
 {
     return (*util_configValues._configFlagsBits() & (1 << ConfigFlagsBit::CONFIG_EBRAKE_CONNECTED)) != 0;
 }
+bool isMaintainPressureEnabled()
+{
+    return (*util_configValues._configFlagsBits() & (1 << ConfigFlagsBit::CONFIG_MAINTAIN_PRESSURE)) != 0;
+}
 bool isDriveLockActive()
 {
     if (getdisableControlDriving() && isEbrakeConnected())

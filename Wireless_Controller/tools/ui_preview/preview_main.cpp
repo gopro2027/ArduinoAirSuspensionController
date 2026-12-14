@@ -418,6 +418,11 @@ static void scenario()
     drag({120, 280}, {120, 0}, 300);
     run(500);
 
+    // A corner has no maintain target: yellow warning right of the motion text (kept through the recall to check it chains before "Adjusting")
+    simSetStatusBit(BASELINE_MISSING, true);
+    run(500);
+    shot("statusbar_baseline_missing");
+
     // Presets: recall 4, then save the result into 2
     tap("Presets");
     run(500);
@@ -428,6 +433,7 @@ static void scenario()
     tap("Load");
     run(300);
     shot("presets_recall");
+    simSetStatusBit(BASELINE_MISSING, false);
     run(5000);
     shot("presets_after_recall");
     tap("2");
