@@ -14,12 +14,42 @@
 #include <otarollback.h>
 
 #include <SPIFFS.h>
+#include <esp_core_dump.h>
+#include "soc/gpio_struct.h"
+
+// A crash reboot leaves GPIOs as they were: drive valves/compressor/aux LOW before anything else runs
+static void __attribute__((constructor)) forceOutputsLowAtBoot()
+{
+    GPIO.out_w1tc = SAFE_LOW_OUTPUT_MASK;
+    GPIO.out1_w1tc.val = SAFE_LOW_OUTPUT_MASK_HI; // .val, not the .data bitfield: no read-modify-write on a write-1-to-clear register
+}
+
+// Last crash saved in the coredump flash partition; stays until the next crash overwrites it
+static void printSavedCoreDump()
+{
+    esp_core_dump_summary_t summary;
+    if (esp_core_dump_get_summary(&summary) != ESP_OK)
+    {
+        Serial.println("No saved core dump");
+        return;
+    }
+    Serial.printf("Saved core dump: task %s, PC 0x%08x, cause %u, vaddr 0x%08x, app ELF sha %s\n",
+                  summary.exc_task, summary.exc_pc, summary.ex_info.exc_cause, summary.ex_info.exc_vaddr, (char *)summary.app_elf_sha256);
+    Serial.printf("Core dump backtrace%s:", summary.exc_bt_info.corrupted ? " (corrupted)" : "");
+    for (uint32_t i = 0; i < summary.exc_bt_info.depth && i < 16; i++)
+    {
+        Serial.printf(" 0x%08x", summary.exc_bt_info.bt[i]);
+    }
+    Serial.println();
+}
 
 // #define FORCE_UPDATE_TEST
 void setup()
 {
     Serial.begin(SERIAL_BAUD_RATE);
     Serial.println(F("Startup!"));
+    Serial.printf("Reset reason: %d\n", esp_reset_reason()); // 1=POWERON 3=SW 4=PANIC 5=INT_WDT 6=TASK_WDT 7=WDT 9=BROWNOUT
+    printSavedCoreDump();
 
     SPIFFS.begin(true);
 

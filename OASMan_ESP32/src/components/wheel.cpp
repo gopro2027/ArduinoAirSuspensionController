@@ -189,6 +189,8 @@ bool Wheel::initPressureGoal(int newPressure, bool onlyAirUp, std::function<void
             this->routineStartTime = millis();
             this->onlyAirUp = onlyAirUp;
             this->onPressureGoalComplete = onComplete;
+            this->directlySetPressure = (byte)newPressure; // the user's goal is the maintain target, even if the routine lands short
+            this->slBaselineCaptured = true;
             flagStartPressureGoalRoutine[thisWheelNum] = true;
             wheelThreadUnlock();
             return true;
@@ -599,7 +601,7 @@ void Wheel::goalRoutine() {
         }
 
         // goalRoutine blocks this thread, so reset sensorless baseline / instability manually.
-        nullifySensorlessBaseline();
+        this->slValvesClosedSince = millis(); // keep the goal as the baseline, just restart the settle window
         markInstability(this->getSelectedInputValue());
 
         goalSyncLeave();
@@ -646,10 +648,8 @@ void Wheel::maintainPressure() {
 // Anti-leak tier: returns true while the corner is below the leak line (the parked tier is skipped).
 bool Wheel::antiLeak(bool heightMode, int minActivation, float current)
 {
-    // Target is the settled baseline, or the last goal if the bag never settles (a leaking bag rarely does).
-    int leakTarget = 0;
-    if (this->slBaselineCaptured)                      leakTarget = this->directlySetPressure;
-    else if (haveValvesBeenClosedForSomeTime(10000))   leakTarget = this->pressureGoal;
+    // Only the current target; no pressureGoal fallback, it's stale after a manual move and aired up to an old preset.
+    int leakTarget = this->slBaselineCaptured ? this->directlySetPressure : 0; // was: else pressureGoal after haveValvesBeenClosedForSomeTime(10000)
 
     // Sustained big drop -> air up now, no stability wait. Never vents, never auto-disables.
     if (leakTarget > minActivation && (leakTarget - current /*dif*/) >= (heightMode ? ANTI_LEAK_THRESHOLD_LEVEL : ANTI_LEAK_THRESHOLD_PSI))
@@ -675,13 +675,13 @@ void Wheel::maintainSettledBaseline(bool heightMode, int minActivation, float cu
     }
     float dif = this->directlySetPressure - current; // positive = below target
     bool parkedLongEnough = (millis() - this->slParkedSince) >= SENSORLESS_LEVEL_PARKED_DWELL_MS; // trackParked() resets this whenever not stationary
-    if (parkedLongEnough &&   isPressureStable()    && fabs(dif) >= (heightMode ? MAINTAIN_STABLE_THRESHOLD_LEVEL : MAINTAIN_STABLE_THRESHOLD_PSI))
+    bool retryReady = (millis() - this->mpLastFailMs) >= MAINTAIN_RETRY_COOLDOWN_MS;
+    if (parkedLongEnough &&   isPressureStable()    && retryReady && fabs(dif) >= (heightMode ? MAINTAIN_STABLE_THRESHOLD_LEVEL : MAINTAIN_STABLE_THRESHOLD_PSI))
     {
         if (!this->initPressureGoal(this->directlySetPressure, false))
         {
-            Serial.println("Maintain pressure auto-disabled: failed to init pressure goal");
-            setmaintainPressure(false);
-            requestSendConfigBT(); // ask BLE task to re-broadcast config so UIs reflect OFF
+            Serial.println("Maintain pressure: failed to init pressure goal, will retry"); // was: auto-disabled maintain + requestSendConfigBT()
+            this->mpLastFailMs = millis();
         }
     }
 }
@@ -716,7 +716,7 @@ void Wheel::heightsensorlessLevelling() {
         //     continuously for SENSORLESS_LEVEL_PARKED_DWELL_MS.
         //  2. Pressure stable: the reading has stayed within the band for SENSORLESS_LEVEL_PRESSURE_STABLE_MS.
         // Pressure is only readable with valves closed and no fill routine running.
-        bool parkedLongEnough = ((millis() - this->slParkedSince) >= SENSORLESS_LEVEL_PARKED_DWELL_MS); // 1. make sure we are parked for 10 seconds
+        bool parkedLongEnough = ((millis() - this->slParkedSince) >= SENSORLESS_LEVEL_PARKED_DWELL_MS); // 1. make sure we are parked for SENSORLESS_LEVEL_PARKED_DWELL_MS
 
         // Non-moving long enough AND pressure settled long enough AND past cooldown -> evaluate.
         if (parkedLongEnough && 
@@ -766,11 +766,6 @@ bool Wheel::isPressureStable() {
     return ((millis() - this->slLastInstabilityDetectedTimeMS) >= SENSORLESS_LEVEL_PRESSURE_STABLE_MS);
 }
 
-void Wheel::nullifySensorlessBaseline() {
-    this->slValvesClosedSince = millis();
-    this->slBaselineCaptured = false;
-}
-
 void Wheel::trackPressureStability() {
     float current = this->getSelectedInputValue();
     if (fabs(current - this->slLastSample) > (getheightSensorMode() ? SENSORLESS_LEVEL_STABILITY_BAND_LEVEL : SENSORLESS_LEVEL_STABILITY_BAND_PSI))
@@ -789,7 +784,7 @@ void Wheel::pressureCaptureBaseline()
     // we specifically use isAnyWheelActive() because we want to be extra strict about pressures changing in any wheel.
     if (isAnyWheelActive())
     {
-        nullifySensorlessBaseline(); // a valve is open somewhere -> pressure is in flux, arm a fresh settle window
+        this->slValvesClosedSince = millis(); // a valve is open somewhere -> pressure is in flux, arm a fresh settle window (baseline kept; only a manual move clears it)
         markInstability(this->getSelectedInputValue()); // immediately update instability too to nullify it... this should technically be in trackPressureStability BUUUT it saves us 1 call to isAnyWheelActive so i will keep it in here
     }
     else
@@ -842,6 +837,8 @@ void Wheel::captureManualOffsetSample()
         manualAiIndex = up ? getInSolenoid()->getAIIndex() : getOutSolenoid()->getAIIndex();
         manualUp = up;
         manualValveWasOpen = true;
+        this->slValvesClosedSince = millis(); // manual move: restart the settle window...
+        this->slBaselineCaptured = false;     // ...and drop the target so the next settled reading becomes it
         manualSettleUntil = 0; // a (re)opened valve cancels any pending settle read
     }
     else if (manualValveWasOpen)

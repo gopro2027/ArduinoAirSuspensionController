@@ -11,6 +11,8 @@
 
 Statusbar globalStatusbar;
 
+extern bool isConnectedToManifold();
+
 // Styling constants
 static const uint32_t STATUSBAR_BG_COLOR = 0x0D0D0D;
 static const uint32_t STATUSBAR_TEXT_COLOR = 0xE0E0E0;
@@ -35,6 +37,8 @@ Statusbar::Statusbar() {
     alertIcon = nullptr;
     adjustmentLabel = nullptr;
     vehicleVoltageLabel = nullptr;
+    motionLabel = nullptr;
+    baselineWarnIcon = nullptr;
     overlay = nullptr;
     pullDownPanel = nullptr;
     batterySection = nullptr;
@@ -58,8 +62,10 @@ Statusbar::Statusbar() {
     cachedBattStr[0] = '\0';
     cachedBattIcon = nullptr;
     cachedBattColor = 0;
-    cachedStatusBits = 0xFF; // Force first update
+    cachedStatusBits = 0xFFFFFFFF; // Force first update // was: 0xFF
     cachedVehicleDeciVolts = 0xFFFF; // Force first update
+    cachedMotionState = -1; // Force first update
+    cachedBaselineWarn = -1; // Force first update
 }
 
 void Statusbar::create(lv_obj_t* parent) {
@@ -85,6 +91,23 @@ void Statusbar::create(lv_obj_t* parent) {
     lv_obj_set_style_text_font(alertIcon, getScaledFont(10), 0);
     lv_obj_align(alertIcon, LV_ALIGN_LEFT_MID, padding, 0);
     lv_obj_add_flag(alertIcon, LV_OBJ_FLAG_HIDDEN);
+
+    // Moving/Stable/Parked from the manifold (top left, in the always-hidden alert icon slot)
+    motionLabel = lv_label_create(container);
+    lv_label_set_text(motionLabel, "");
+    lv_obj_set_style_text_font(motionLabel, getScaledFont(10), 0);
+    lv_obj_align(motionLabel, LV_ALIGN_LEFT_MID, padding, 0);
+    lv_obj_add_flag(motionLabel, LV_OBJ_FLAG_HIDDEN);
+    cachedMotionState = -1;
+
+    // Maintain has no target on some corner yet (right of the motion text; hidden by default)
+    baselineWarnIcon = lv_label_create(container);
+    lv_label_set_text(baselineWarnIcon, LV_SYMBOL_WARNING);
+    lv_obj_set_style_text_color(baselineWarnIcon, lv_color_hex(0xFBBF24), 0);
+    lv_obj_set_style_text_font(baselineWarnIcon, getScaledFont(10), 0);
+    lv_obj_align(baselineWarnIcon, LV_ALIGN_LEFT_MID, padding, 0);
+    lv_obj_add_flag(baselineWarnIcon, LV_OBJ_FLAG_HIDDEN);
+    cachedBaselineWarn = -1;
 
     // "Adjustment in progress" text (left side, after the alert icon slot; hidden by default)
     adjustmentLabel = lv_label_create(container);
@@ -403,6 +426,60 @@ void Statusbar::update() {
     updateAlertStatus();
     updateStatusSection();
     updateVehicleBattery();
+    updateMotionStatus();
+    updateBaselineWarning();
+}
+
+void Statusbar::layoutLeftLabels() {
+    lv_obj_t* const chain[] = {motionLabel, baselineWarnIcon, adjustmentLabel};
+    lv_obj_t* prev = nullptr; // last visible item, the next one sits to its right
+    for (lv_obj_t* obj : chain) {
+        if (!obj) continue;
+        if (prev) {
+            lv_obj_update_layout(prev); // need its current text width before aligning next to it
+            lv_obj_align_to(obj, prev, LV_ALIGN_OUT_RIGHT_MID, scaledX(6), 0);
+        } else {
+            lv_obj_align(obj, LV_ALIGN_LEFT_MID, scaledX(8) + (obj == adjustmentLabel ? scaledX(18) : 0), 0);
+        }
+        if (!lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN)) prev = obj;
+    }
+}
+
+void Statusbar::updateBaselineWarning() {
+    if (!baselineWarnIcon) return;
+
+    int show = (isConnectedToManifold() && isMaintainPressureEnabled() &&
+                (statusBittset & (1 << StatusPacketBittset::BASELINE_MISSING))) ? 1 : 0;
+    if (show == cachedBaselineWarn) return;
+    cachedBaselineWarn = show;
+
+    if (show) lv_obj_remove_flag(baselineWarnIcon, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(baselineWarnIcon, LV_OBJ_FLAG_HIDDEN);
+    layoutLeftLabels();
+}
+
+void Statusbar::updateMotionStatus() {
+    if (!motionLabel) return;
+
+    int state = 0;
+    if (isConnectedToManifold()) {
+        if (statusBittset & (1 << StatusPacketBittset::VEHICLE_PARKED)) state = 3;
+        else if (statusBittset & (1 << StatusPacketBittset::VEHICLE_STABLE)) state = 2;
+        else state = 1;
+    }
+    if (state == cachedMotionState) return;
+    cachedMotionState = state;
+
+    if (state == 0) {
+        lv_obj_add_flag(motionLabel, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        static const char* const texts[] = {"", "Moving", "Stable", "Parked"};
+        static const uint32_t colors[] = {0, 0xFF6B6B, 0x4ADE80, 0x60A5FA};
+        lv_label_set_text(motionLabel, texts[state]);
+        lv_obj_set_style_text_color(motionLabel, lv_color_hex(colors[state]), 0);
+        lv_obj_remove_flag(motionLabel, LV_OBJ_FLAG_HIDDEN);
+    }
+    layoutLeftLabels(); // was: aligned adjustmentLabel to motionLabel here
 }
 
 void Statusbar::updateVehicleBattery() {
@@ -670,7 +747,11 @@ void Statusbar::cleanup() {
     compressorStatusLabel = nullptr;
     vehicleVoltageLabel = nullptr;
     vehicleBatteryStatusLabel = nullptr;
+    motionLabel = nullptr;
+    baselineWarnIcon = nullptr;
     cachedVehicleDeciVolts = 0xFFFF;
+    cachedMotionState = -1;
+    cachedBaselineWarn = -1;
     visible = false;
     panelOpen = false;
     hasActiveAlert = false;

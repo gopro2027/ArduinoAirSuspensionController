@@ -12,7 +12,7 @@
 // per-corner pressure change while parked. Correction law: newTarget = 2*current - start.
 // See sensorless levelling block in wheel.cpp.
 #define SENSORLESS_LEVEL_THRESHOLD_PSI 5      // min sustained deviation from baseline before acting
-#define SENSORLESS_LEVEL_PARKED_DWELL_MS 10000 // must be non-moving (parked) at least this long before acting
+#define SENSORLESS_LEVEL_PARKED_DWELL_MS 3000 // must be non-moving (parked) at least this long before acting // was: 10000
 #define SENSORLESS_LEVEL_PRESSURE_STABLE_MS 5000 // pressure must also be stable at least this long before acting
 #define SENSORLESS_LEVEL_STABILITY_BAND_PSI 1  // sample-to-sample wobble allowed while "stable"
 #define SENSORLESS_LEVEL_STABILITY_BAND_LEVEL 2 // sample-to-sample wobble allowed while "stable" for height sensor mode
@@ -27,7 +27,8 @@
 #define ANTI_LEAK_THRESHOLD_LEVEL 7 // drop below target (height %) that airs up immediately // was: MAINTAIN_PRESSURE_THRESHOLD_LEVEL 5
 #define MAINTAIN_STABLE_THRESHOLD_PSI 5 // deviation (either direction) corrected once the vehicle is stationary
 #define MAINTAIN_STABLE_THRESHOLD_LEVEL 5 // same as above for height sensor mode
-#define ANTI_LEAK_CONFIRM_MS 3000 // reading must stay below the anti-leak line this long before airing up (filters bumps)
+#define MAINTAIN_RETRY_COOLDOWN_MS 5000 // after a failed stationary-maintain init, wait this long before retrying
+#define ANTI_LEAK_CONFIRM_MS 7500 // reading must stay below the anti-leak line this long before airing up (filters bumps)
 
 
 // Set this to true if you want to enable this feature. Requires compiling both the board and manifold.
@@ -184,6 +185,21 @@ Wiring for 6 valve manifold on the boards valve connector. This will be the same
 
 /* Auxillary Output */
 #define auxillaryOutputPin new InputType(14, OUTPUT) // D14, auxillary output
+
+/* Outputs forced LOW at boot before anything else runs (valves 17,18,19,23,25,26,27,33 on every board + compressor 13 + aux 14). Never add GPIO 12 (keep-alive latch). */
+/* MUST be kept in sync with the solenoid/compressor/aux output pin defines above in this file. */
+#define SAFE_LOW_OUTPUT_MASK /* GPIO 0-31 */ \
+    ((1UL << 13) |   /* compressorRelayPin */ \
+     (1UL << 14) |   /* auxillaryOutputPin */ \
+     (1UL << 17) |   /* v4/v5: solenoidFrontPassengerOutPin, v2-v3: solenoidRearDriverOutPin */ \
+     (1UL << 18) |   /* v4/v5: solenoidFrontPassengerInPin, v2-v3: solenoidRearDriverInPin */ \
+     (1UL << 19) |   /* v4/v5: solenoidRearPassengerInPin, v2-v3: solenoidRearPassengerOutPin */ \
+     (1UL << 23) |   /* v4/v5: solenoidFrontDriverInPin, v2-v3: solenoidRearPassengerInPin */ \
+     (1UL << 25) |   /* v4/v5: solenoidFrontDriverOutPin, v2-v3: solenoidFrontPassengerOutPin */ \
+     (1UL << 26) |   /* v4/v5: solenoidRearDriverOutPin, v2-v3: solenoidFrontDriverInPin */ \
+     (1UL << 27))    /* v4/v5: solenoidRearDriverInPin, v2-v3: solenoidFrontDriverOutPin */
+#define SAFE_LOW_OUTPUT_MASK_HI /* GPIO 32-39 */ \
+    (1UL << (33 - 32)) /* v4/v5: solenoidRearPassengerOutPin, v2-v3: solenoidFrontPassengerInPin */
 
 /* Accessory Wire */
 #define outputKeepAlivePin new InputType(12, OUTPUT) // D12, output high while accessory input is low to keep input on. Should always output high while accessory is on. Output low when accessory is low to turn off system.

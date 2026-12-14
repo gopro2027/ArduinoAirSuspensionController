@@ -41,7 +41,6 @@
 #include "directdownload.h"
 
 void ble_setup();
-void ble_loop();
 int getBLEConnectedClientCount();
 
 #endif

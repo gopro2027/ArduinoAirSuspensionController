@@ -17,6 +17,8 @@ public:
     lv_obj_t* alertIcon;          // Alert warning icon (left side)
     lv_obj_t* adjustmentLabel;    // "Adjustment in progress" text (shown while a corner is actively adjusting)
     lv_obj_t* vehicleVoltageLabel; // Manifold's vehicle battery voltage (hidden when the manifold reports 0)
+    lv_obj_t* motionLabel;        // Moving/Stable/Parked from the manifold (top left, hidden when disconnected)
+    lv_obj_t* baselineWarnIcon;   // yellow warning: maintain is on but a corner has no target yet (BASELINE_MISSING)
 
     // Pull-down panel elements
     lv_obj_t* overlay;            // Dark overlay behind panel
@@ -75,14 +77,19 @@ private:
     char cachedBattStr[8];        // Last battery string
     const char* cachedBattIcon;   // Last battery icon symbol
     uint32_t cachedBattColor;     // Last battery icon color
-    uint8_t cachedStatusBits;     // Last status bitmask
+    uint32_t cachedStatusBits;    // Last status bitmask // was: uint8_t (bits 7+ never matched the cache)
     uint16_t cachedVehicleDeciVolts; // Last vehicle battery reading in 0.1V steps
+    int cachedMotionState;        // -1 uninit, 0 hidden, 1 moving, 2 stable, 3 parked
+    int cachedBaselineWarn;       // -1 uninit, 0 hidden, 1 shown
 
     void createPullDownPanel(lv_obj_t* parent);
     void updateBatteryStatus();
     void updateVehicleBattery();
     void updateAlertStatus();
     void updateStatusSection();
+    void updateMotionStatus();
+    void updateBaselineWarning();
+    void layoutLeftLabels();      // chain motion -> warning -> "Adjusting" left to right, skipping hidden ones
 };
 
 // Global statusbar instance
