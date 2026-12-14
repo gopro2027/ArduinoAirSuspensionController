@@ -84,6 +84,7 @@ public:
     float getSelectedInputValue();
     bool isActive();
     bool isPressureStable();
+    bool hasBaseline() { return slBaselineCaptured; }
     Solenoid *getInSolenoid();
     Solenoid *getOutSolenoid();
     InputType *getPressurePin();
