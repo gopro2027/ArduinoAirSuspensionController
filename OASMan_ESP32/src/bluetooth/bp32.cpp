@@ -790,7 +790,7 @@ void processGamepad(ControllerPtr ctl)
     bool blocked = joystickLoop2(ctl, false, allowed);
     blocked |= joystickLoop2(ctl, true, allowed);
     OASMANJoystickState *js = &oasmanJoystickState[ctl->index()];
-    if (blocked && millis() - js->lastRumbleMs > 1000)
+    if (blocked && millis() - js->lastRumbleMs > 200) // re-trigger before the 250ms rumble ends so it's continuous while held; was: > 1000
     {
         ctl->playDualRumble(0 /* delayedStartMs */, 250 /* durationMs */, 0x80 /* weakMagnitude */,
                             0x40 /* strongMagnitude */);
