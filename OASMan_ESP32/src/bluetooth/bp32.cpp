@@ -31,6 +31,7 @@ struct OASMANJoystickState
 {
     bool up, down, left, right = false;
     bool rup, rdown, rleft, rright = false;
+    unsigned long lastRumbleMs = 0;
 };
 // OASMANControllerData previousControllerData[BP32_MAX_GAMEPADS];
 OASMANJoystickState oasmanJoystickState[BP32_MAX_GAMEPADS];
@@ -220,7 +221,8 @@ void runJoystickInput(bool *val,
     }
 }
 
-void joystickLoop2(ControllerPtr ctl, bool right = false)
+// returns true if a stick was pushed while not allowed; !allowed also closes any valves the sticks are holding open
+bool joystickLoop2(ControllerPtr ctl, bool right, bool allowed)
 {
 
     // steps:
@@ -260,25 +262,27 @@ void joystickLoop2(ControllerPtr ctl, bool right = false)
     val = right ? &thisJoystickState->rleft : &thisJoystickState->left;
     a = right ? getWheel(WHEEL_FRONT_PASSENGER)->getOutSolenoid() : getWheel(WHEEL_FRONT_DRIVER)->getInSolenoid();
     b = right ? getWheel(WHEEL_REAR_PASSENGER)->getOutSolenoid() : getWheel(WHEEL_REAR_DRIVER)->getInSolenoid();
-    runJoystickInput(val, a, b, x <= -threshold);
+    runJoystickInput(val, a, b, allowed && x <= -threshold);
 
     // right
     val = right ? &thisJoystickState->rright : &thisJoystickState->right;
     a = right ? getWheel(WHEEL_FRONT_PASSENGER)->getInSolenoid() : getWheel(WHEEL_FRONT_DRIVER)->getOutSolenoid();
     b = right ? getWheel(WHEEL_REAR_PASSENGER)->getInSolenoid() : getWheel(WHEEL_REAR_DRIVER)->getOutSolenoid();
-    runJoystickInput(val, a, b, x >= threshold);
+    runJoystickInput(val, a, b, allowed && x >= threshold);
 
     // up
     val = right ? &thisJoystickState->rup : &thisJoystickState->up;
     a = right ? getWheel(WHEEL_REAR_DRIVER)->getInSolenoid() : getWheel(WHEEL_FRONT_DRIVER)->getInSolenoid();
     b = right ? getWheel(WHEEL_REAR_PASSENGER)->getInSolenoid() : getWheel(WHEEL_FRONT_PASSENGER)->getInSolenoid();
-    runJoystickInput(val, a, b, y <= -threshold);
+    runJoystickInput(val, a, b, allowed && y <= -threshold);
 
     // down
     val = right ? &thisJoystickState->rdown : &thisJoystickState->down;
     a = right ? getWheel(WHEEL_REAR_DRIVER)->getOutSolenoid() : getWheel(WHEEL_FRONT_DRIVER)->getOutSolenoid();
     b = right ? getWheel(WHEEL_REAR_PASSENGER)->getOutSolenoid() : getWheel(WHEEL_FRONT_PASSENGER)->getOutSolenoid();
-    runJoystickInput(val, a, b, y >= threshold);
+    runJoystickInput(val, a, b, allowed && y >= threshold);
+
+    return !allowed && (abs(x) >= threshold || abs(y) >= threshold);
 }
 
 #ifdef oldjoystickcode
@@ -777,9 +781,21 @@ void processGamepad(ControllerPtr ctl)
 
     updateKonami(ctl);
 
+    bool allowed = true;
+#ifdef BOARD_VERSION_5
+    allowed = isVehicleInAStableState(); // v2-v4 fallback trips on the joystick's own air movement, so only gate v5
+#endif
+
     // joystickLoop(ctl);
-    joystickLoop2(ctl, false);
-    joystickLoop2(ctl, true);
+    bool blocked = joystickLoop2(ctl, false, allowed);
+    blocked |= joystickLoop2(ctl, true, allowed);
+    OASMANJoystickState *js = &oasmanJoystickState[ctl->index()];
+    if (blocked && millis() - js->lastRumbleMs > 1000)
+    {
+        ctl->playDualRumble(0 /* delayedStartMs */, 250 /* durationMs */, 0x80 /* weakMagnitude */,
+                            0x40 /* strongMagnitude */);
+        js->lastRumbleMs = millis();
+    }
     // getManifold()->debugOut();
 }
 
