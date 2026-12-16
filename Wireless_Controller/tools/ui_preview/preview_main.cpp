@@ -315,6 +315,17 @@ static lv_obj_t *findDropdown(const char *option)
 
 /** Tap open the dropdown offering `opener` (default: `option`), optionally screenshot the list,
  *  then tap the row for `option` (which may only appear once the list is open, e.g. a WiFi scan). */
+// Compares pointers only; lv_obj_is_valid() dereferences the object, which is a use-after-free once it's deleted.
+static bool objInTree(lv_obj_t *root, const lv_obj_t *target)
+{
+    if (root == target)
+        return true;
+    for (uint32_t i = 0; i < lv_obj_get_child_count(root); i++)
+        if (objInTree(lv_obj_get_child(root, i), target))
+            return true;
+    return false;
+}
+
 static void pickDropdown(const char *option, const char *shotName = nullptr, const char *opener = nullptr)
 {
     lv_obj_t *dd = findDropdown(opener ? opener : option);
@@ -355,7 +366,7 @@ static void pickDropdown(const char *option, const char *shotName = nullptr, con
     }
     pressAt(p, 80);
     run(300);
-    if (!lv_obj_is_valid(dd))
+    if (!objInTree(lv_screen_active(), dd))
         return; // the pick rebuilt the UI (e.g. rotation), so the dropdown is gone
     char sel[64];
     lv_dropdown_get_selected_str(dd, sel, sizeof(sel));
@@ -496,6 +507,9 @@ static void scenario()
     run(600);
     shot("colorpicker");
     dump("colorpicker");
+    tapXY(getScreenWidth() / 2 + (getScreenWidth() - scaledX(18) - scaledX(17)) / 2, getScreenHeight() / 2); // ring, 3 o'clock
+    run(200);
+    shot("colorpicker_hue");
     tap("Cancel");
     run(300);
 

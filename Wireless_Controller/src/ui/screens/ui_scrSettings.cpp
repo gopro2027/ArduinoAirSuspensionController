@@ -1216,6 +1216,7 @@ void ScrSettings::init(lv_obj_t *parent)
 void ScrSettings::loop()
 {
     Scr::loop();
+    updateColorPickerKnob();
 
     // Poll the async WiFi scan started when the SSID dropdown was opened.
     if (this->wifiScanInProgress)
