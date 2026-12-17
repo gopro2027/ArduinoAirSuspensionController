@@ -258,7 +258,7 @@ static bool areAllWheelsStableIgnoringUserInput() {
 
     if (isAnyWheelActive()) { // we already checked the pressure stability and it's saying we are unstable, so check the valves now. If they are currently open, return whatever value we had BEFORE the valves opened.
                                 // In other words, we get inside this if statement when the pressure was stable until we did a manual input and it made it unstable. So we will continue to return the stable condition whilst the bags are open to ignore them.
-        resetValvesClosedTimer(); // was: lastWheelActiveMs = millis();
+        resetValvesClosedTimer();
         return stableBeforeMove;
     }
     if (!haveValvesBeenClosedForSomeTime(SENSORLESS_LEVEL_PRESSURE_STABLE_MS)) { // was: lastWheelActiveMs != 0 && millis() - lastWheelActiveMs < SENSORLESS_LEVEL_PRESSURE_STABLE_MS
@@ -314,16 +314,16 @@ bool isAnyWheelActive()
     return false;
 }
 
-static volatile unsigned long valvesClosedSinceMs = 0; // last time any wheel was seen active, shared by all 4 corners // was: per-wheel Wheel::slValvesClosedSince
+static std::atomic<unsigned long> valvesClosedSinceMs(0); // last time any wheel was seen active, written by all 4 wheel threads + BLE/gamepad
 
 void resetValvesClosedTimer()
 {
-    valvesClosedSinceMs = millis();
+    valvesClosedSinceMs.store(millis());
 }
 
 bool haveValvesBeenClosedForSomeTime(uint32_t additionalTimeMS)
 {
-    return (millis() - valvesClosedSinceMs) >= (SENSORLESS_LEVEL_BASELINE_SETTLE_MS + additionalTimeMS);
+    return (millis() - valvesClosedSinceMs.load()) >= (SENSORLESS_LEVEL_BASELINE_SETTLE_MS + additionalTimeMS);
 }
 
 bool areAllWheelsStableThisInstant()
