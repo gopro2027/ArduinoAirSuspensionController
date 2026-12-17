@@ -674,7 +674,7 @@ void Wheel::maintainSettledBaseline(bool heightMode, int minActivation, float cu
         return;
     }
     float dif = this->directlySetPressure - current; // positive = below target
-    bool parkedLongEnough = (millis() - this->slParkedSince) >= SENSORLESS_LEVEL_PARKED_DWELL_MS; // trackParked() resets this whenever not stationary
+    bool parkedLongEnough = (millis() - this->slParkedSince) >= STABILITY_PARKED_DWELL_MS; // trackParked() resets this whenever not stationary
     bool retryReady = (millis() - this->mpLastFailMs) >= MAINTAIN_RETRY_COOLDOWN_MS;
     if (parkedLongEnough &&   isPressureStable()    && retryReady && fabs(dif) >= (heightMode ? MAINTAIN_STABLE_THRESHOLD_LEVEL : MAINTAIN_STABLE_THRESHOLD_PSI))
     {
@@ -713,10 +713,10 @@ void Wheel::heightsensorlessLevelling() {
 
         // Two independent gates must BOTH be satisfied before acting:
         //  1. Stable for adjustments: isVehicleInAStableState() (GPS/IMU, else all-wheels-stable)
-        //     continuously for SENSORLESS_LEVEL_PARKED_DWELL_MS.
-        //  2. Pressure stable: the reading has stayed within the band for SENSORLESS_LEVEL_PRESSURE_STABLE_MS.
+        //     continuously for STABILITY_PARKED_DWELL_MS.
+        //  2. Pressure stable: the reading has stayed within the band for STABILITY_PRESSURE_STABLE_MS.
         // Pressure is only readable with valves closed and no fill routine running.
-        bool parkedLongEnough = ((millis() - this->slParkedSince) >= SENSORLESS_LEVEL_PARKED_DWELL_MS); // 1. make sure we are parked for SENSORLESS_LEVEL_PARKED_DWELL_MS
+        bool parkedLongEnough = ((millis() - this->slParkedSince) >= STABILITY_PARKED_DWELL_MS); // 1. make sure we are parked for STABILITY_PARKED_DWELL_MS
 
         // Non-moving long enough AND pressure settled long enough AND past cooldown -> evaluate.
         if (parkedLongEnough && 
@@ -763,13 +763,13 @@ void Wheel::heightsensorlessLevelling() {
 }
 
 bool Wheel::isPressureStable() {
-    return ((millis() - this->slLastInstabilityDetectedTimeMS) >= SENSORLESS_LEVEL_PRESSURE_STABLE_MS);
+    return ((millis() - this->slLastInstabilityDetectedTimeMS) >= STABILITY_PRESSURE_STABLE_MS);
 }
 
 void Wheel::trackPressureStability() {
     float current = this->getSelectedInputValue();
     // any open valve moves every corner, so mark them all right away instead of waiting for the band
-    if (isAnyWheelActive() || fabs(current - this->slLastSample) > (getheightSensorMode() ? SENSORLESS_LEVEL_STABILITY_BAND_LEVEL : SENSORLESS_LEVEL_STABILITY_BAND_PSI))
+    if (isAnyWheelActive() || fabs(current - this->slLastSample) > (getheightSensorMode() ? STABILITY_BAND_LEVEL : STABILITY_BAND_PSI))
     {
         markInstability(current);
     }

@@ -261,7 +261,7 @@ static bool areAllWheelsStableIgnoringUserInput() {
         resetValvesClosedTimer();
         return stableBeforeMove;
     }
-    if (!haveValvesBeenClosedForSomeTime(SENSORLESS_LEVEL_PRESSURE_STABLE_MS)) { // was: lastWheelActiveMs != 0 && millis() - lastWheelActiveMs < SENSORLESS_LEVEL_PRESSURE_STABLE_MS
+    if (!haveValvesBeenClosedForSomeTime(STABILITY_PRESSURE_STABLE_MS)) { // was: lastWheelActiveMs != 0 && millis() - lastWheelActiveMs < STABILITY_PRESSURE_STABLE_MS
         // It's been less than 2+3 seconds since the valves closed (previous if check turned to false). Continue returning the stable condition until the 2 second settle + 3 seconds is up.
         return stableBeforeMove;
     }
@@ -323,7 +323,7 @@ void resetValvesClosedTimer()
 
 bool haveValvesBeenClosedForSomeTime(uint32_t additionalTimeMS)
 {
-    return (millis() - valvesClosedSinceMs.load()) >= (SENSORLESS_LEVEL_BASELINE_SETTLE_MS + additionalTimeMS);
+    return (millis() - valvesClosedSinceMs.load()) >= (STABILITY_VALVE_SETTLE_MS + additionalTimeMS);
 }
 
 bool areAllWheelsStableThisInstant()
