@@ -601,7 +601,7 @@ void Wheel::goalRoutine() {
         }
 
         // goalRoutine blocks this thread, so reset sensorless baseline / instability manually.
-        this->resetValvesClosedTimer(); // keep the goal as the baseline, just restart the settle window
+        resetValvesClosedTimer(); // keep the goal as the baseline, just restart the settle window
         markInstability(this->getSelectedInputValue());
 
         goalSyncLeave();
@@ -775,21 +775,13 @@ void Wheel::trackPressureStability() {
     }
 }
 
-void Wheel::resetValvesClosedTimer() {
-    this->slValvesClosedSince = millis();
-}
-
-bool Wheel::haveValvesBeenClosedForSomeTime(uint32_t additionalTimeMS) {
-    return ((millis() - this->slValvesClosedSince) >= (SENSORLESS_LEVEL_BASELINE_SETTLE_MS + additionalTimeMS));
-}
-
 void Wheel::pressureCaptureBaseline()
 {
     // grab the baseline value 2 seconds after all valves have closed. We gate on stability because we don't want to accidentally store a baseline from an unstable reading.
     // we specifically use isAnyWheelActive() because we want to be extra strict about pressures changing in any wheel.
     if (isAnyWheelActive())
     {
-        this->resetValvesClosedTimer(); // a valve is open somewhere -> pressure is in flux, arm a fresh settle window (baseline kept; only a manual move clears it)
+        resetValvesClosedTimer(); // a valve is open somewhere -> pressure is in flux, arm a fresh settle window (baseline kept; only a manual move clears it)
     }
     else
     {
@@ -841,7 +833,7 @@ void Wheel::captureManualOffsetSample()
         manualAiIndex = up ? getInSolenoid()->getAIIndex() : getOutSolenoid()->getAIIndex();
         manualUp = up;
         manualValveWasOpen = true;
-        this->resetValvesClosedTimer(); // manual move: restart the settle window...
+        resetValvesClosedTimer(); // manual move: restart the settle window...
         this->slBaselineCaptured = false;     // ...and drop the target so the next settled reading becomes it
         manualSettleUntil = 0; // a (re)opened valve cancels any pending settle read
     }

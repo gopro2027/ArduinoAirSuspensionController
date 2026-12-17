@@ -38,7 +38,6 @@ private:
     unsigned long slLastCorrection = 0; // last correction time (for cooldown)
     int8_t slSameDirCount = 0;          // signed run-length of same-direction corrections
     // Baseline capture (see Wheel::sensorlessCaptureBaseline())
-    unsigned long slValvesClosedSince = 0; // when all valves last became closed (0 = a valve is open)
     bool slBaselineCaptured = false;       // directlySetPressure is valid: set by initPressureGoal, cleared only by a manual valve move // was: captured once per valve-close event
     byte directlySetPressure = 0; // maintain/sensorless target: the last goal from initPressureGoal, or the settled reading after a manual valve move // was: settled reading after any valve movement
     unsigned long mpLastFailMs = 0; // maintain stationary tier: last failed initPressureGoal, for the retry cooldown
@@ -71,8 +70,6 @@ private:
     void trackPressureStability();
 
     float readLevelSensorNormalized();
-    void resetValvesClosedTimer();
-    bool haveValvesBeenClosedForSomeTime(uint32_t additionalTimeMS = 0);
 
 public:
     Wheel();
@@ -97,4 +94,6 @@ void setupWheelLockSem();
 
 extern Manifold *getManifold(); // defined in airSuspensionUtil.h
 extern bool isVehicleOn();      // defined in airSuspensionUtil.h
+extern void resetValvesClosedTimer(); // defined in airSuspensionUtil.cpp
+extern bool haveValvesBeenClosedForSomeTime(uint32_t additionalTimeMS = 0); // defined in airSuspensionUtil.cpp
 #endif

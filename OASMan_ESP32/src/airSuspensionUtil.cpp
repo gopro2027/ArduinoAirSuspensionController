@@ -247,7 +247,6 @@ static GpsMotionState getGPSMotionState() {
 // basically the goal here is that if you were stable before doing valve movements, we want to continue to think you are stable and just give time for the bags to settle back down.
 // In the case that you were already unstable, nothing changes.
 static bool areAllWheelsStableIgnoringUserInput() {
-    static volatile unsigned long lastWheelActiveMs = 0; // 0 = no move seen yet
     static volatile bool stableBeforeMove = false;
 
     bool stable = areAllWheelsStableThisInstant(); // this function is purely based on pressures, it doesn't care about valve status
@@ -259,14 +258,14 @@ static bool areAllWheelsStableIgnoringUserInput() {
 
     if (isAnyWheelActive()) { // we already checked the pressure stability and it's saying we are unstable, so check the valves now. If they are currently open, return whatever value we had BEFORE the valves opened.
                                 // In other words, we get inside this if statement when the pressure was stable until we did a manual input and it made it unstable. So we will continue to return the stable condition whilst the bags are open to ignore them.
-        lastWheelActiveMs = millis();
+        resetValvesClosedTimer(); // was: lastWheelActiveMs = millis();
         return stableBeforeMove;
     }
-    if (lastWheelActiveMs != 0 && millis() - lastWheelActiveMs < SENSORLESS_LEVEL_PRESSURE_STABLE_MS) {
-        // It's been less than 5 seconds since the valves closed (previous if check turned to false). Continue returning the stable condition until the 5 seconds is up.
+    if (!haveValvesBeenClosedForSomeTime(SENSORLESS_LEVEL_PRESSURE_STABLE_MS)) { // was: lastWheelActiveMs != 0 && millis() - lastWheelActiveMs < SENSORLESS_LEVEL_PRESSURE_STABLE_MS
+        // It's been less than 2+5 seconds since the valves closed (previous if check turned to false). Continue returning the stable condition until the 2 second settle + 5 seconds is up.
         return stableBeforeMove;
     }
-    stableBeforeMove = false; // Neither a valve is open nor 5 seconds since the last valve was opened AND the pressure is not stable, so just return unstable.
+    stableBeforeMove = false; // Neither a valve is open nor within 2+5 seconds since the last valve was opened AND the pressure is not stable, so just return unstable.
     return stableBeforeMove;
 }
 
@@ -313,6 +312,18 @@ bool isAnyWheelActive()
         }
     }
     return false;
+}
+
+static volatile unsigned long valvesClosedSinceMs = 0; // last time any wheel was seen active, shared by all 4 corners // was: per-wheel Wheel::slValvesClosedSince
+
+void resetValvesClosedTimer()
+{
+    valvesClosedSinceMs = millis();
+}
+
+bool haveValvesBeenClosedForSomeTime(uint32_t additionalTimeMS)
+{
+    return (millis() - valvesClosedSinceMs) >= (SENSORLESS_LEVEL_BASELINE_SETTLE_MS + additionalTimeMS);
 }
 
 bool areAllWheelsStableThisInstant()
