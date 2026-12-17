@@ -602,7 +602,7 @@ void Wheel::goalRoutine() {
 
         // goalRoutine blocks this thread, so reset sensorless baseline / instability manually.
         resetValvesClosedTimer(); // keep the goal as the baseline, just restart the settle window
-        markInstability(this->getSelectedInputValue());
+        markInstability(this->getSelectedInputValue());// keep maintain from immediately firing if goalRoutine was unable to hit the goal
 
         goalSyncLeave();
 
@@ -833,8 +833,7 @@ void Wheel::captureManualOffsetSample()
         manualAiIndex = up ? getInSolenoid()->getAIIndex() : getOutSolenoid()->getAIIndex();
         manualUp = up;
         manualValveWasOpen = true;
-        resetValvesClosedTimer(); // manual move: restart the settle window...
-        this->slBaselineCaptured = false;     // ...and drop the target so the next settled reading becomes it
+        this->slBaselineCaptured = false; // manual move: drop the target so the next settled reading becomes it // was: also resetValvesClosedTimer(), already done by pressureCaptureBaseline this tick
         manualSettleUntil = 0; // a (re)opened valve cancels any pending settle read
     }
     else if (manualValveWasOpen)
