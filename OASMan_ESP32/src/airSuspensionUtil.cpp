@@ -262,10 +262,10 @@ static bool areAllWheelsStableIgnoringUserInput() {
         return stableBeforeMove;
     }
     if (!haveValvesBeenClosedForSomeTime(SENSORLESS_LEVEL_PRESSURE_STABLE_MS)) { // was: lastWheelActiveMs != 0 && millis() - lastWheelActiveMs < SENSORLESS_LEVEL_PRESSURE_STABLE_MS
-        // It's been less than 2+5 seconds since the valves closed (previous if check turned to false). Continue returning the stable condition until the 2 second settle + 5 seconds is up.
+        // It's been less than 2+3 seconds since the valves closed (previous if check turned to false). Continue returning the stable condition until the 2 second settle + 3 seconds is up.
         return stableBeforeMove;
     }
-    stableBeforeMove = false; // Neither a valve is open nor within 2+5 seconds since the last valve was opened AND the pressure is not stable, so just return unstable.
+    stableBeforeMove = false; // Neither a valve is open nor within 2+3 seconds since the last valve was opened AND the pressure is not stable, so just return unstable.
     return stableBeforeMove;
 }
 
