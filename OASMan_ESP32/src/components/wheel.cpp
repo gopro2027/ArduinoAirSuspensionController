@@ -601,7 +601,7 @@ void Wheel::goalRoutine() {
         }
 
         // goalRoutine blocks this thread, so reset sensorless baseline / instability manually.
-        this->slValvesClosedSince = millis(); // keep the goal as the baseline, just restart the settle window
+        this->resetValvesClosedTimer(); // keep the goal as the baseline, just restart the settle window
         markInstability(this->getSelectedInputValue());
 
         goalSyncLeave();
@@ -768,10 +768,15 @@ bool Wheel::isPressureStable() {
 
 void Wheel::trackPressureStability() {
     float current = this->getSelectedInputValue();
-    if (fabs(current - this->slLastSample) > (getheightSensorMode() ? SENSORLESS_LEVEL_STABILITY_BAND_LEVEL : SENSORLESS_LEVEL_STABILITY_BAND_PSI))
+    // any open valve moves every corner, so mark them all right away instead of waiting for the band
+    if (isAnyWheelActive() || fabs(current - this->slLastSample) > (getheightSensorMode() ? SENSORLESS_LEVEL_STABILITY_BAND_LEVEL : SENSORLESS_LEVEL_STABILITY_BAND_PSI))
     {
         markInstability(current);
     }
+}
+
+void Wheel::resetValvesClosedTimer() {
+    this->slValvesClosedSince = millis();
 }
 
 bool Wheel::haveValvesBeenClosedForSomeTime(uint32_t additionalTimeMS) {
@@ -784,8 +789,7 @@ void Wheel::pressureCaptureBaseline()
     // we specifically use isAnyWheelActive() because we want to be extra strict about pressures changing in any wheel.
     if (isAnyWheelActive())
     {
-        this->slValvesClosedSince = millis(); // a valve is open somewhere -> pressure is in flux, arm a fresh settle window (baseline kept; only a manual move clears it)
-        markInstability(this->getSelectedInputValue()); // immediately update instability too to nullify it... this should technically be in trackPressureStability BUUUT it saves us 1 call to isAnyWheelActive so i will keep it in here
+        this->resetValvesClosedTimer(); // a valve is open somewhere -> pressure is in flux, arm a fresh settle window (baseline kept; only a manual move clears it)
     }
     else
     {
@@ -837,7 +841,7 @@ void Wheel::captureManualOffsetSample()
         manualAiIndex = up ? getInSolenoid()->getAIIndex() : getOutSolenoid()->getAIIndex();
         manualUp = up;
         manualValveWasOpen = true;
-        this->slValvesClosedSince = millis(); // manual move: restart the settle window...
+        this->resetValvesClosedTimer(); // manual move: restart the settle window...
         this->slBaselineCaptured = false;     // ...and drop the target so the next settled reading becomes it
         manualSettleUntil = 0; // a (re)opened valve cancels any pending settle read
     }

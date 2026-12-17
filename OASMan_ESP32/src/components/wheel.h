@@ -71,6 +71,7 @@ private:
     void trackPressureStability();
 
     float readLevelSensorNormalized();
+    void resetValvesClosedTimer();
     bool haveValvesBeenClosedForSomeTime(uint32_t additionalTimeMS = 0);
 
 public:
