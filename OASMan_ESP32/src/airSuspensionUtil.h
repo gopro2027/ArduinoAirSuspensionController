@@ -37,7 +37,7 @@ Wheel *getWheel(int i);
 void initializeADS();
 void setupManifold();
 bool isAnyWheelActive();
-bool areAllWheelsStable();
+bool areAllWheelsStableThisInstant();
 void loadProfileAirUp(int profileIndex);
 void accessoryWireSetup();
 void accessoryWireLoop();
