@@ -92,6 +92,7 @@ public:
     void loop() override;
     void cleanup() override;
     void showColorPickerModal();
+    bool updateColorPickerKnob();
     void updateLevelModeOptionsVisibility(bool isLevelMode);
 };
 
