@@ -781,10 +781,7 @@ void processGamepad(ControllerPtr ctl)
 
     updateKonami(ctl);
 
-    bool allowed = true;
-#ifdef BOARD_VERSION_5
-    allowed = isVehicleInAStableState(); // v2-v4 fallback trips on the joystick's own air movement, so only gate v5
-#endif
+    bool allowed = isVehicleInAStableState();
 
     // joystickLoop(ctl);
     bool blocked = joystickLoop2(ctl, false, allowed);
