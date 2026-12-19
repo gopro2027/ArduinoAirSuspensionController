@@ -22,7 +22,7 @@ class CarBridge {
 
   static Future<void> setEnabled(bool on) =>
       _channel.invokeMethod('setEnabled', on);
-  Map<String, String>? _lastState;
+  Map<String, Object>? _lastState;
 
   String get _unit => globalSettings?.units == 'Bar' ? 'bar' : 'psi';
 
@@ -35,7 +35,8 @@ class CarBridge {
 
   void _push() {
     final connected = _ble.isConnected();
-    final state = {
+    final state = <String, Object>{
+      'connected': connected,
       'status': !connected
           ? 'Not connected'
           : _ble.adjustmentInProgress
@@ -53,12 +54,23 @@ class CarBridge {
 
   /// Returns an error message for the car to toast, or null on success.
   Future<String?> _onCall(MethodCall call) async {
-    if (call.method != 'loadPreset') throw MissingPluginException();
-    final preset = call.arguments as int;
-    if (!_ble.isConnected()) return 'Not connected';
-    if (_ble.isDriveLockActive) return 'Disabled, driving';
-    await _ble.sendRestCommand(_ble.buildRestPacket(
-        BTOasIdentifier.AIRUPQUICK, [BLEInt(preset - 1)]));
-    return null;
+    switch (call.method) {
+      case 'loadPreset':
+        final preset = call.arguments as int;
+        if (!_ble.isConnected()) return 'Not connected';
+        if (_ble.isDriveLockActive) return 'Disabled, driving';
+        await _ble.sendRestCommand(_ble.buildRestPacket(
+            BTOasIdentifier.AIRUPQUICK, [BLEInt(preset - 1)]));
+        return null;
+      case 'reconnect':
+        if (_ble.isConnected()) return 'Already connected';
+        if ((globalSettings?.pairedManifoldId ?? '').isEmpty) {
+          return 'Pair a manifold in the phone app first';
+        }
+        _ble.startScan(); // connects when the paired manifold shows up; no-op if a scan is running
+        return null;
+      default:
+        throw MissingPluginException();
+    }
   }
 }

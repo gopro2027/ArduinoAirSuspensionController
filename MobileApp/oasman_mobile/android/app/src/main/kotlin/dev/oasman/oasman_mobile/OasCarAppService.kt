@@ -86,6 +86,10 @@ class PresetsScreen(carContext: CarContext) : Screen(carContext) {
         val status = Row.Builder().setTitle(state["status"] as? String ?: "Starting…")
         (state["pressures"] as? String)?.let { status.addText(it) }
         (state["tank"] as? String)?.let { status.addText(it) }
+        if (state["connected"] != true) {
+            status.addText("Tap to reconnect")
+            status.setOnClickListener { callApp(carContext, "reconnect", null, "Searching for manifold…") }
+        }
         val list = ItemList.Builder().addItem(status.build())
         for (preset in 1..5) {
             list.addItem(
@@ -124,10 +128,14 @@ class ConfirmAirOutScreen(carContext: CarContext, private val onConfirm: () -> U
             .build()
 }
 
-private fun loadPreset(carContext: CarContext, preset: Int) {
+private fun loadPreset(carContext: CarContext, preset: Int) =
+    callApp(carContext, "loadPreset", preset, "Loading preset $preset")
+
+/** Runs [method] in lib/car_bridge.dart and toasts its error message, or [okToast] on success. */
+private fun callApp(carContext: CarContext, method: String, args: Any?, okToast: String) {
     val channel = SharedEngine.carChannel ?: return
-    channel.invokeMethod("loadPreset", preset, object : MethodChannel.Result {
-        override fun success(result: Any?) = toast(carContext, result as? String ?: "Loading preset $preset")
+    channel.invokeMethod(method, args, object : MethodChannel.Result {
+        override fun success(result: Any?) = toast(carContext, result as? String ?: okToast)
         override fun error(code: String, message: String?, details: Any?) = toast(carContext, message ?: code)
         override fun notImplemented() = toast(carContext, "OASMan is still starting")
     })
