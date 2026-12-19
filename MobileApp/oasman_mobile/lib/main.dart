@@ -6,6 +6,7 @@ import 'package:image_picker_platform_interface/image_picker_platform_interface.
 import 'package:provider/provider.dart';
 import 'models/appSettings.dart';
 import 'package:oasman_mobile/ble_manager.dart';
+import 'package:oasman_mobile/car_bridge.dart';
 import 'package:oasman_mobile/provider/unit_provider.dart'; // Import UnitProvider
 import 'package:oasman_mobile/pages/menu.dart';
 import 'package:oasman_mobile/pages/buttons.dart';
@@ -17,18 +18,24 @@ void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   if (defaultTargetPlatform == TargetPlatform.android) {
-    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    // Not awaited: it never completes when Android Auto starts the app without its activity.
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge).ignore();
     final impl = ImagePickerPlatform.instance;
     if (impl is ImagePickerAndroid) {
       impl.useAndroidPhotoPicker = true;
     }
   }
 
+  // Outside the widget tree so BLE also runs when Android Auto starts the app headless.
+  await loadGlobalSettings();
+  final bleManager = BLEManager()..enableAutoReconnect();
+  CarBridge(bleManager);
+
   runApp(
     MultiProvider(
       providers: [
-        ChangeNotifierProvider(
-            create: (_) => BLEManager()), // BLEManager globally available
+        ChangeNotifierProvider.value(
+            value: bleManager), // BLEManager globally available
         ChangeNotifierProvider(
             create: (_) => UnitProvider()), // UnitProvider globally available
         ChangeNotifierProvider(
@@ -39,51 +46,11 @@ void main() async {
   );
 }
 
-class MyApp extends StatefulWidget {
+class MyApp extends StatelessWidget {
   const MyApp({super.key});
 
   @override
-  State<MyApp> createState() => _MyAppState();
-}
-
-class _MyAppState extends State<MyApp> {
-  bool _isReady = false;
-  bool _autoConnectTriggered = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _initializeApp();
-  }
-
-  Future<void> _initializeApp() async {
-    await loadGlobalSettings(); // Load settings at startup
-    setState(() => _isReady = true);
-  }
-
-  @override
   Widget build(BuildContext context) {
-    if (!_isReady) {
-      // Show loading indicator while settings load
-      return const MaterialApp(
-        home: Scaffold(
-          body: SafeArea(
-            child: Center(child: CircularProgressIndicator()),
-          ),
-        ),
-      );
-    }
-
-    // Enable background auto-reconnect once when app becomes ready
-    if (!_autoConnectTriggered) {
-      _autoConnectTriggered = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!context.mounted) return;
-        Provider.of<BLEManager>(context, listen: false).enableAutoReconnect();
-      });
-    }
-
-    // App is ready, use globalSettings.
     // The Consumer rebuilds MaterialApp when the theme changes; everything that
     // reads a colour through Theme.of() then repaints in the new theme.
     return Consumer<ThemeProvider>(

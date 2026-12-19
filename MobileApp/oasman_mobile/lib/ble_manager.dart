@@ -465,11 +465,17 @@ class BLEManager extends ChangeNotifier {
   /// BLE scanning depends entirely on location permission *and* the system
   /// Location toggle - see [_diagnoseEmptyScan].
   Future<void> requestPermissions() async {
-    final statuses = await [
-      Permission.bluetoothScan,
-      Permission.bluetoothConnect,
-      Permission.location,
-    ].request();
+    final Map<Permission, PermissionStatus> statuses;
+    try {
+      statuses = await [
+        Permission.bluetoothScan,
+        Permission.bluetoothConnect,
+        Permission.location,
+      ].request();
+    } on PlatformException catch (e) {
+      debugPrint('Permission request skipped: $e'); // no activity when Android Auto started the app headless
+      return;
+    }
 
     statuses.forEach((permission, status) {
       debugPrint('Permission $permission -> $status');
