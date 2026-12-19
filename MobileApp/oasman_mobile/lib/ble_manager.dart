@@ -284,6 +284,9 @@ class BLEManager extends ChangeNotifier {
   /// isAnyWheelActive). Drives the "Adjusting" indicator, same as the
   /// Wireless_Controller status bar.
   bool adjustmentInProgress = false;
+  bool vehicleStable = false; // StatusPacketBittset.VEHICLE_STABLE
+  bool vehicleParked = false; // StatusPacketBittset.VEHICLE_PARKED
+  bool baselineMissing = false; // StatusPacketBittset.BASELINE_MISSING
   bool riseOnStart = false;
   bool maintainPressure = false;
   bool sensorlessLeveling = false;
@@ -1184,6 +1187,12 @@ class BLEManager extends ChangeNotifier {
     adjustmentInProgress =
         (statusBittset & (1 << StatusPacketBittset.ADJUSTMENT_IN_PROGRESS)) !=
             0;
+    vehicleStable =
+        (statusBittset & (1 << StatusPacketBittset.VEHICLE_STABLE)) != 0;
+    vehicleParked =
+        (statusBittset & (1 << StatusPacketBittset.VEHICLE_PARKED)) != 0;
+    baselineMissing =
+        (statusBittset & (1 << StatusPacketBittset.BASELINE_MISSING)) != 0;
   }
 
   void _handleIncomingData(List<int> data) {
@@ -1203,6 +1212,9 @@ class BLEManager extends ChangeNotifier {
       final prevVeh = vehicleOn;
       final prevEb = ebrakeOn;
       final prevAdjusting = adjustmentInProgress;
+      final prevStable = vehicleStable;
+      final prevParked = vehicleParked;
+      final prevBaselineMissing = baselineMissing;
       final prevAiLearn = aiLearnPercent;
       final prevVoltageText = vehicleVoltageText; // compare at 0.1V so mV jitter doesn't rebuild the UI
       final prevFl = pressureValues['frontLeft'];
@@ -1245,6 +1257,9 @@ class BLEManager extends ChangeNotifier {
           prevVeh != vehicleOn ||
           prevEb != ebrakeOn ||
           prevAdjusting != adjustmentInProgress ||
+          prevStable != vehicleStable ||
+          prevParked != vehicleParked ||
+          prevBaselineMissing != baselineMissing ||
           prevAiLearn != aiLearnPercent ||
           prevVoltageText != vehicleVoltageText ||
           prevFl != pressureValues['frontLeft'] ||
