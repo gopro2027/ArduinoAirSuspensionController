@@ -17,7 +17,7 @@
 // --- Sensorless levelling tunables ---
 // Holds ride height without height sensors by inferring weight change from a sustained, stable
 // per-corner pressure change while parked. Correction law: newTarget = 2*current - start.
-// See sensorless levelling block in wheel.cpp.
+// See wheel_sensorless_levelling.cpp.
 #define SENSORLESS_LEVEL_THRESHOLD_PSI 5      // min sustained deviation from baseline before acting
 #define SENSORLESS_LEVEL_MAX_STEP_PSI 30      // clamp on a single correction step (caps 2x noise)
 #define SENSORLESS_LEVEL_FAULT_LIMIT 3        // consecutive same-direction corrections -> auto-disable (leak/thermal)

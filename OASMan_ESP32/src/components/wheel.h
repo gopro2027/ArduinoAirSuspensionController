@@ -11,19 +11,18 @@
 #include "solenoid.h"
 #include "compressor.h"
 #include "manifoldSaveData.h"
+#include "pressure_sensor.h"
 #include "../aiPressureUtil.h" // getPredictedBagPressure / recordLearnSample
 
-class Manifold; // from manifold.h, forward reference
+#define NUM_WHEEL_THREADS 4
 
 class Wheel
 {
 private:
+    // wheel.cpp
     InputType *pressurePin;
     InputType *levelSensorPin;
     byte thisWheelNum;
-
-    byte pressureGoal;
-    unsigned long routineStartTime;
 
     float pressureValue;
     float levelValue;
@@ -31,19 +30,16 @@ private:
     int s_AirIn;
     int s_AirOut;
 
-    // Sensorless levelling per-corner runtime state (see Wheel::heightsensorlessLevelling())
-    float slLastSample = 0;             // pressure-stability window reference reading
-    unsigned long slParkedSince = 0;    // when continuous parked state began (0 = not parked)
-    unsigned long slLastInstabilityDetectedTimeMS = 0;    // when current pressure-stable window began (0 = none)
-    unsigned long slLastCorrection = 0; // last correction time (for cooldown)
-    int8_t slSameDirCount = 0;          // signed run-length of same-direction corrections
-    // Baseline capture (see Wheel::sensorlessCaptureBaseline())
-    bool slBaselineCaptured = false;       // directlySetPressure is valid: set by initPressureGoal, cleared only by a manual valve move // was: captured once per valve-close event
-    byte directlySetPressure = 0; // maintain/sensorless target: the last goal from initPressureGoal, or the settled reading after a manual valve move // was: settled reading after any valve movement
-    unsigned long mpLastFailMs = 0; // maintain stationary tier: last failed initPressureGoal, for the retry cooldown
-    unsigned long mpLowSince = 0; // maintain anti-leak: when the reading first fell below the leak line (0 = not below)
-    void trackParked();
+    static std::atomic<bool> flagStartPressureGoalRoutine[NUM_WHEEL_THREADS];
+    static std::atomic<bool> flagAbortPressureGoalRoutine[NUM_WHEEL_THREADS]; // set when a new goal replaces a running routine
 
+    float readLevelSensorNormalized();
+
+    // wheel_goal_routine.cpp
+    byte pressureGoal;
+    unsigned long routineStartTime;
+    bool onlyAirUp = false;
+    std::function<void()> onPressureGoalComplete;
     void goalRoutine();
     // Fine precision phase: short valve bursts to the exact pressure. True = landed on goal.
     bool achieveFineGoal();
@@ -51,6 +47,32 @@ private:
     double waitForStableReading(int band);
     // Open `valve` for `ms`, then close it. Used by the fine phase.
     void openValveForMs(Solenoid *valve, uint32_t ms);
+
+    // wheel_stability.cpp
+    // Sensorless levelling per-corner runtime state (see Wheel::heightsensorlessLevelling())
+    float slLastSample = 0;             // pressure-stability window reference reading
+    unsigned long slParkedSince = 0;    // when continuous parked state began (0 = not parked)
+    unsigned long slLastInstabilityDetectedTimeMS = 0;    // when current pressure-stable window began (0 = none)
+    // Baseline capture (see Wheel::sensorlessCaptureBaseline())
+    bool slBaselineCaptured = false;       // directlySetPressure is valid: set by initPressureGoal, cleared only by a manual valve move // was: captured once per valve-close event
+    byte directlySetPressure = 0; // maintain/sensorless target: the last goal from initPressureGoal, or the settled reading after a manual valve move // was: settled reading after any valve movement
+    void trackParked();
+    void trackPressureStability();
+    void pressureCaptureBaseline();
+    void markInstability(float current);
+
+    // wheel_maintain.cpp
+    unsigned long mpLastFailMs = 0; // maintain stationary tier: last failed initPressureGoal, for the retry cooldown
+    unsigned long mpLowSince = 0; // maintain anti-leak: when the reading first fell below the leak line (0 = not below)
+    void maintainPressure();
+    bool antiLeak(bool heightMode, int minActivation, float current);
+    void maintainSettledBaseline(bool heightMode, int minActivation, float current);
+
+    // wheel_sensorless_levelling.cpp
+    int8_t slSameDirCount = 0;          // signed run-length of same-direction corrections
+    void heightsensorlessLevelling();
+
+    // wheel_manual_offset_sample.cpp
     // Log an offset sample from a manual valve move (watched by valve state each Wheel::loop tick).
     void captureManualOffsetSample();
     bool manualValveWasOpen = false;
@@ -58,18 +80,6 @@ private:
     uint32_t manualSettleUntil = 0;       // while non-zero: valve closed, waiting to read the settled bag
     uint8_t manualFlowBag = 0, manualFlowTank = 0;
     SOLENOID_AI_INDEX manualAiIndex = AI_MODEL_UNDEFINED;
-    void maintainPressure();
-    bool antiLeak(bool heightMode, int minActivation, float current);
-    void maintainSettledBaseline(bool heightMode, int minActivation, float current);
-    void heightsensorlessLevelling();
-    void pressureCaptureBaseline();
-    void markInstability(float current);
-
-    bool onlyAirUp = false;
-    std::function<void()> onPressureGoalComplete;
-    void trackPressureStability();
-
-    float readLevelSensorNormalized();
 
 public:
     Wheel();
@@ -85,15 +95,19 @@ public:
     bool hasBaseline() { return slBaselineCaptured; }
     Solenoid *getInSolenoid();
     Solenoid *getOutSolenoid();
-    InputType *getPressurePin();
 };
 
-float readPinPressure(InputType *pin, bool heightMode);
-
+// wheel_sync.cpp
 void setupWheelLockSem();
+void wheelThreadLock();
+void wheelThreadUnlock();
+void goalSyncJoin();
+void goalSyncLeave();
+void goalSyncBarrier(unsigned long timeoutMs);
 
-extern Manifold *getManifold(); // defined in airSuspensionUtil.h
-extern bool isVehicleOn();      // defined in airSuspensionUtil.h
-extern void resetValvesClosedTimer(); // defined in airSuspensionUtil.cpp
-extern bool haveValvesBeenClosedForSomeTime(uint32_t additionalTimeMS = 0); // defined in airSuspensionUtil.cpp
+// wheel_stability.cpp
+bool isAnyWheelActive();
+bool areAllWheelsStableThisInstant();
+void resetValvesClosedTimer();
+bool haveValvesBeenClosedForSomeTime(uint32_t additionalTimeMS = 0);
 #endif

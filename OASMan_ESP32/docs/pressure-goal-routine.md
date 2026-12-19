@@ -9,9 +9,9 @@ Companion docs:
 - **[AI_TRAINING.md](../AI_TRAINING.md)** — the offset-model learning layer (samples → refit → predict → fade).
 - **[docs/goal-sync-barrier.md](goal-sync-barrier.md)** — the `goalSync*` thread-rendezvous mechanism.
 
-Code lives in `src/components/wheel.cpp` (`goalRoutine`, `achieveFineGoal`, `waitForStableReading`,
-`openValveForMs`, `initPressureGoal`) with the model layer in `src/pressureMath.*`,
-`src/airSuspensionUtil.cpp` (predictors, refit), and `src/manifoldSaveData.cpp` (sample storage).
+Code lives in `src/components/wheel_goal_routine.cpp` (`goalRoutine`, `achieveFineGoal`, `waitForStableReading`,
+`openValveForMs`, `initPressureGoal`) with the model layer in `src/pressureMath.*` and
+`src/aiPressureUtil.cpp` (predictors, refit, sample storage).
 Tunables in `ESP32_SHARED_LIBS/src/user_defines.h`.
 
 ---

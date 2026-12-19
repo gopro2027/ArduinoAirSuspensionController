@@ -9,6 +9,7 @@
 #include <Wire.h>
 #include <SPI.h>
 #include "manifoldSaveData.h"
+#include "pressure_sensor.h"
 
 #define PRESSURE_AVERAGE_ARRAY_SIZE 5
 #define FREEZE_TIME_CHECK_MS 15 * 1000 // 15 seconds
@@ -44,6 +45,5 @@ public:
 };
 extern Compressor *getCompressor();                            // defined in airSuspensionUtil.h
 extern bool isVehicleOn();                                     // defined in airSuspensionUtil.h
-extern bool isAnyWheelActive();                                // defined in airSuspensionUtil.h
-extern float readPinPressure(InputType *pin, bool heightMode); // defined in Wheel.h
+extern bool isAnyWheelActive();                                // defined in wheel.h
 #endif
