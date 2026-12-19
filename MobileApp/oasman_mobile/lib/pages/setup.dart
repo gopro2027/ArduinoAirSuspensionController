@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../models/appSettings.dart';
 import '../provider/unit_provider.dart';
 import '../ble_manager.dart';
+import '../car_bridge.dart';
 import 'dart:io';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
@@ -119,10 +120,18 @@ class SettingsPageState extends State<SettingsPage> {
 
   String? _lastUnits;
 
+  /// Real value lives in Android's PackageManager (see CarBridge.isEnabled).
+  bool _androidAutoEnabled = true;
+
   @override
   void initState() {
     super.initState();
     _initialize();
+    if (Platform.isAndroid) {
+      CarBridge.isEnabled().then((on) {
+        if (mounted) setState(() => _androidAutoEnabled = on);
+      });
+    }
   }
 
   void _onBleManagerChanged() {
@@ -1287,6 +1296,45 @@ class SettingsPageState extends State<SettingsPage> {
                     ),
                   ],
                 ),
+                if (Platform.isAndroid)
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Flexible(
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            const Flexible(
+                              child: Text(
+                                'Android Auto',
+                                style: TextStyle(
+                                    color: Colors.white, fontSize: 16),
+                              ),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.help_outline,
+                                  size: 20, color: Colors.grey),
+                              onPressed: () {
+                                showInfoDialog(
+                                  context,
+                                  'Android Auto',
+                                  'Shows OASMan on your car\'s Android Auto screen with live pressures and preset buttons. Turn this off to hide it there. You may need to reconnect to the car before the change shows.',
+                                );
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                      _buildSwitch(
+                        '',
+                        _androidAutoEnabled,
+                        (value) async {
+                          setState(() => _androidAutoEnabled = value);
+                          await CarBridge.setEnabled(value);
+                        },
+                      ),
+                    ],
+                  ),
                 // heightSensorMode is part of the selector so the bag-stretch
                 // rows appear/disappear as soon as the levelling mode changes,
                 // matching updateLevelModeOptionsVisibility() on the controller.

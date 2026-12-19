@@ -222,18 +222,7 @@ class Header extends StatelessWidget {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        // Mirrors the Wireless_Controller status bar's "Adjusting" label
-        // (StatusPacketBittset.ADJUSTMENT_IN_PROGRESS): a corner is actively
-        // filling or dumping toward a target.
-        if (bleManager.adjustmentInProgress)
-          const Text(
-            'Adjusting',
-            style: TextStyle(
-              fontFamily: 'Bebas Neue',
-              color: Color(0xFF4ADE80),
-              fontSize: 18,
-            ),
-          ),
+        _buildMotionRow(bleManager),
         _buildTankPressureRow(bleManager, unitProvider),
         // vehicle battery voltage, hidden when the manifold reports 0 (older board)
         if (bleManager.vehicleVoltageText.isNotEmpty)
@@ -248,6 +237,31 @@ class Header extends StatelessWidget {
             ),
           ),
       ],
+    );
+  }
+
+  // Mirrors the Wireless_Controller status bar's left chain: Moving/Stable/Parked, baseline warning, "Adjusting".
+  Widget _buildMotionRow(BLEManager bleManager) {
+    const style = TextStyle(fontFamily: 'Bebas Neue', fontSize: 18);
+    final connected = bleManager.isConnected();
+    final (motionText, motionColor) = bleManager.vehicleParked
+        ? ('Parked', const Color(0xFF60A5FA))
+        : bleManager.vehicleStable
+            ? ('Stable', const Color(0xFF4ADE80))
+            : ('Moving', const Color(0xFFFF6B6B));
+    final items = <Widget>[
+      if (connected) Text(motionText, style: style.copyWith(color: motionColor)),
+      // maintain is on but a corner has no target yet, same gating as updateBaselineWarning()
+      if (connected && bleManager.maintainPressure && bleManager.baselineMissing)
+        const Icon(Icons.warning_amber_rounded, color: Color(0xFFFBBF24), size: 18),
+      if (bleManager.adjustmentInProgress)
+        Text('Adjusting', style: style.copyWith(color: const Color(0xFF4ADE80))),
+    ];
+    if (items.isEmpty) return const SizedBox.shrink();
+    return Wrap(
+      spacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: items,
     );
   }
 
