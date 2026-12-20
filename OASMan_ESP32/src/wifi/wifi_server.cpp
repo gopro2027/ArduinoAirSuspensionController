@@ -1,6 +1,15 @@
 #include "wifi_server.h"
-#include <WiFi.h>
 #include <lwip/sockets.h>
+#include <lwip/api.h>
+extern "C"
+{
+#include <lwip/priv/sockets_priv.h> // its lwip_socket_dbg_get_socket() declaration has no C++ guard
+}
+#include <lwip/priv/tcpip_priv.h>
+#include <lwip/tcp.h>
+#include <esp_wifi.h>
+#include <esp_netif.h>
+#include <esp_event.h>
 #include <errno.h>
 #include "bluetooth/ble.h"
 #include "manifoldSaveData.h"
@@ -10,6 +19,12 @@
 #define WIFI_REST_QUEUE_DEPTH 10
 #define WIFI_RECONCILE_MS 250
 #define WIFI_SELECT_TIMEOUT_MS 10
+#define WIFI_HEAP_LOG_MS 10000
+#define WIFI_STATUS_STALE_MS 1500 // pause status to a client that missed a ping, so a stalled link can't pile up unacked data
+#define WIFI_MAX_QUEUED_PBUFS 3   // per client; each is a ~1.5 KB pbuf, so a client that stops reading holds ~4.5 KB at most
+#define WIFI_HEAP_FLOOR 12000     // below this every Wi-Fi station is dropped: BLE (controller + app) must keep its headroom
+#define WIFI_HEAP_FLOOR_HOLD_MS 500 // a station's broadcast burst dips below the floor briefly; only a flood or leak stays there
+#define WIFI_KICK_FLUSH_MS 1000     // how long a kicked client gets to ack its AUTHRESULT_FAIL before the reset
 
 struct WifiClientSlot
 {
@@ -18,6 +33,7 @@ struct WifiClientSlot
     int fd;
     unsigned long lastRxMs;
     bool valvesHeld; // last VALVECONTROL frame from this client was non-zero
+    unsigned long kickedAtMs; // 0 until a kick starts flushing the AUTHRESULT_FAIL reply
     uint8_t rx[OAS_WIFI_FRAME_SIZE];
     size_t rxLen;
     uint8_t tx[OAS_WIFI_FRAME_SIZE];
@@ -76,6 +92,45 @@ void wifiKickClient(uint16_t client)
     }
 }
 
+struct PcbCall
+{
+    struct tcpip_api_call_data call;
+    struct netconn *conn;
+    bool abort;
+    u16_t queued;
+};
+
+static err_t pcbCallOnTcpip(struct tcpip_api_call_data *call)
+{
+    PcbCall *c = (PcbCall *)call;
+    struct tcp_pcb *pcb = c->conn->pcb.tcp;
+    if (pcb != nullptr && c->abort)
+    {
+        tcp_abort(pcb); // lwIP's error callback clears conn->pcb.tcp, so close() then just frees the socket
+    }
+    else if (pcb != nullptr)
+    {
+        c->queued = tcp_sndqueuelen(pcb);
+    }
+    return ERR_OK;
+}
+
+// lwIP's socket API can't abort or report queued data (no SO_LINGER here), so this runs on the pcb from the tcpip thread; returns pbufs queued
+static u16_t pcbCall(int fd, bool abort)
+{
+    struct lwip_sock *sock = lwip_socket_dbg_get_socket(fd);
+    if (sock == nullptr || sock->conn == nullptr)
+    {
+        return 0;
+    }
+    PcbCall c = {};
+    c.conn = sock->conn;
+    c.abort = abort;
+    tcpip_api_call(&pcbCallOnTcpip, &c.call);
+    return c.queued;
+}
+
+// RST, never a graceful close: a vanished or non-acking peer would keep the closed pcb and its queued frames alive for minutes
 static void dropClient(int i, const char *reason)
 {
     WifiClientSlot &s = slots[i];
@@ -84,6 +139,7 @@ static void dropClient(int i, const char *reason)
         return;
     }
     s.active = false;
+    pcbCall(s.fd, true);
     close(s.fd);
     s.fd = -1;
     Serial.printf("Wi-Fi client %04x dropped: %s\n", idOf(i), reason);
@@ -107,14 +163,14 @@ static void acceptClient()
     }
     if (i == WIFI_MAX_CLIENTS)
     {
+        pcbCall(fd, true);
         close(fd);
         Serial.println("Wi-Fi client refused: all slots in use");
         return;
     }
 
     fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK);
-    int one = 1;
-    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+    // Nagle stays on: with TCP_OVERSIZE_MSS every unacked small segment pins a ~1.5 KB pbuf, so NODELAY let one stalled client hold ~25 KB
 
     WifiClientSlot &s = slots[i];
     xQueueReset(s.restQueue);
@@ -124,6 +180,7 @@ static void acceptClient()
     s.txLen = 0;
     s.txOff = 0;
     s.kick = false;
+    s.kickedAtMs = 0;
     s.valvesHeld = false;
     s.lastRxMs = millis();
     s.active = true;
@@ -177,11 +234,16 @@ static void writeClient(int i)
     {
         if (s.txOff >= s.txLen)
         {
+            bool statusDue = millis() - s.lastRxMs < WIFI_STATUS_STALE_MS && uxQueueMessagesWaiting(s.statusMailbox) > 0;
+            if ((uxQueueMessagesWaiting(s.restQueue) == 0 && !statusDue) || pcbCall(s.fd, false) >= WIFI_MAX_QUEUED_PBUFS)
+            {
+                return; // nothing to send, or the client isn't reading what it already has
+            }
             if (xQueueReceive(s.restQueue, s.tx + 1, 0) == pdTRUE)
             {
                 s.tx[0] = OAS_WIFI_CHANNEL_REST;
             }
-            else if (xQueueReceive(s.statusMailbox, s.tx + 1, 0) == pdTRUE)
+            else if (millis() - s.lastRxMs < WIFI_STATUS_STALE_MS && xQueueReceive(s.statusMailbox, s.tx + 1, 0) == pdTRUE)
             {
                 s.tx[0] = OAS_WIFI_CHANNEL_STATUS;
             }
@@ -213,7 +275,7 @@ static void serviceSockets()
     int maxFd = listenFd;
     for (int i = 0; i < WIFI_MAX_CLIENTS; i++)
     {
-        if (slots[i].active)
+        if (slots[i].active && !slots[i].kick) // a kicked client gets no further reads, so no second passkey guess
         {
             FD_SET(slots[i].fd, &readSet);
             maxFd = max(maxFd, slots[i].fd);
@@ -246,8 +308,15 @@ static void serviceSockets()
         }
         if (s.kick)
         {
-            writeClient(i); // flush a queued AUTHRESULT_FAIL reply first
-            dropClient(i, "kicked (auth failed or timed out)");
+            if (s.kickedAtMs == 0)
+            {
+                s.kickedAtMs = millis();
+                writeClient(i); // send a queued AUTHRESULT_FAIL reply, then reset once it's acked or after WIFI_KICK_FLUSH_MS
+            }
+            if (pcbCall(s.fd, false) == 0 || millis() - s.kickedAtMs >= WIFI_KICK_FLUSH_MS)
+            {
+                dropClient(i, "kicked (auth failed or timed out)");
+            }
             continue;
         }
         if (millis() - s.lastRxMs > (s.valvesHeld ? WIFI_CLIENT_HELD_VALVE_TIMEOUT_MS : WIFI_CLIENT_SILENCE_TIMEOUT_MS))
@@ -287,6 +356,74 @@ static bool openListenSocket()
     return true;
 }
 
+static esp_netif_t *apNetif = nullptr;
+static volatile int stations = 0;
+
+static void onWifiEvent(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    if (base == WIFI_EVENT && id == WIFI_EVENT_AP_STACONNECTED)
+    {
+        stations++;
+        Serial.printf("Wi-Fi station " MACSTR " joined, free heap %u\n", MAC2STR(((wifi_event_ap_staconnected_t *)data)->mac), ESP.getFreeHeap());
+    }
+    else if (base == WIFI_EVENT && id == WIFI_EVENT_AP_STADISCONNECTED)
+    {
+        stations = stations > 0 ? stations - 1 : 0;
+        Serial.printf("Wi-Fi station " MACSTR " left, free heap %u\n", MAC2STR(((wifi_event_ap_stadisconnected_t *)data)->mac), ESP.getFreeHeap());
+    }
+}
+
+// Plain ESP-IDF instead of Arduino's WiFi.mode(): Arduino allows 32 dynamic RX buffers + A-MPDU, so one chatty laptop could drain the heap BLE needs
+static bool initWifiDriver()
+{
+    if (apNetif == nullptr)
+    {
+        esp_netif_init();
+        esp_err_t err = esp_event_loop_create_default();
+        if (err != ESP_OK && err != ESP_ERR_INVALID_STATE)
+        {
+            return false;
+        }
+        apNetif = esp_netif_create_default_wifi_ap(); // kept across stop/start, like Arduino does
+        if (apNetif == nullptr)
+        {
+            return false;
+        }
+        esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, &onWifiEvent, nullptr);
+    }
+    wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+    cfg.static_rx_buf_num = 4;
+    cfg.dynamic_rx_buf_num = 8; // caps what a flooding station can take (~1.6 KB each); was 32 under Arduino
+    cfg.tx_buf_type = 1;        // dynamic, as Arduino uses
+    cfg.static_tx_buf_num = 0;
+    cfg.dynamic_tx_buf_num = 8;
+    cfg.cache_tx_buf_num = 4;   // can't be zero
+    cfg.ampdu_rx_enable = 0;
+    cfg.ampdu_tx_enable = 0;
+    cfg.nvs_enable = 0;         // keep the AP config out of NVS
+    return esp_wifi_init(&cfg) == ESP_OK;
+}
+
+// Restart DHCP on 192.168.4.1/24 once the netif is up, like Arduino's softAPConfig; the one build without it gave no PC a lease
+static void configureApIp()
+{
+    for (int i = 0; i < 100 && !esp_netif_is_netif_up(apNetif); i++)
+    {
+        delay(10); // the AP_START event brings the netif up and starts DHCP with defaults; reconfigure after that, like Arduino's softAPConfig
+    }
+    esp_netif_dhcp_status_t status;
+    if (esp_netif_dhcps_get_status(apNetif, &status) == ESP_OK && status != ESP_NETIF_DHCP_STOPPED)
+    {
+        esp_netif_dhcps_stop(apNetif);
+    }
+    esp_netif_ip_info_t ip = {};
+    IP4_ADDR(&ip.ip, 192, 168, 4, 1);
+    IP4_ADDR(&ip.netmask, 255, 255, 255, 0);
+    IP4_ADDR(&ip.gw, 192, 168, 4, 1);
+    esp_netif_set_ip_info(apNetif, &ip);
+    esp_netif_dhcps_start(apNetif);
+}
+
 static bool startAp()
 {
     for (int i = 0; i < WIFI_MAX_CLIENTS; i++)
@@ -301,15 +438,36 @@ static bool startAp()
 
     uint32_t heapBefore = ESP.getFreeHeap();
     String ssid = getbleName();
-    WiFi.persistent(false); // keep the AP config out of NVS
-    // never WiFi.setSleep(false) here: with BT running IDF requires modem sleep
-    if (!WiFi.mode(WIFI_AP) || !WiFi.softAP(ssid.c_str(), nullptr, 1, 0, WIFI_MAX_CLIENTS) || !openListenSocket())
+    wifi_config_t conf = {};
+    strlcpy((char *)conf.ap.ssid, ssid.c_str(), sizeof(conf.ap.ssid));
+    conf.ap.ssid_len = strlen((char *)conf.ap.ssid);
+    conf.ap.channel = 1;
+    conf.ap.authmode = WIFI_AUTH_OPEN;
+    conf.ap.max_connection = WIFI_MAX_CLIENTS;
+    conf.ap.beacon_interval = 100;
+    // never esp_wifi_set_ps(WIFI_PS_NONE) here: with BT running IDF requires modem sleep
+    bool driverUp = initWifiDriver();
+    // b/g only: the PSP is 802.11b, and without 11n no station can send aggregated multi-KB frames into our few RX buffers
+    if (!driverUp || esp_wifi_set_mode(WIFI_MODE_AP) != ESP_OK || esp_wifi_set_protocol(WIFI_IF_AP, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G) != ESP_OK ||
+        esp_wifi_set_config(WIFI_IF_AP, &conf) != ESP_OK || esp_wifi_start() != ESP_OK)
     {
         Serial.printf("Wi-Fi AP failed to start (free heap %u), staying off until toggled\n", heapBefore);
-        WiFi.mode(WIFI_OFF);
+        if (driverUp)
+        {
+            esp_wifi_stop();
+            esp_wifi_deinit();
+        }
         return false;
     }
-    Serial.printf("Wi-Fi AP '%s' (open) up at %s:%d, free heap %u -> %u\n", ssid.c_str(), WiFi.softAPIP().toString().c_str(), OAS_WIFI_TCP_PORT, heapBefore, ESP.getFreeHeap());
+    configureApIp();
+    if (!openListenSocket())
+    {
+        Serial.println("Wi-Fi AP: listen socket failed, staying off until toggled");
+        esp_wifi_stop();
+        esp_wifi_deinit();
+        return false;
+    }
+    Serial.printf("Wi-Fi AP '%s' (open) up at 192.168.4.1:%d, free heap %u -> %u\n", ssid.c_str(), OAS_WIFI_TCP_PORT, heapBefore, ESP.getFreeHeap());
     return true;
 }
 
@@ -324,8 +482,9 @@ static void stopAp()
         close(listenFd);
         listenFd = -1;
     }
-    WiFi.softAPdisconnect(true);
-    WiFi.mode(WIFI_OFF);
+    esp_wifi_stop();
+    esp_wifi_deinit(); // frees the driver's buffers until the next start
+    stations = 0;
     Serial.printf("Wi-Fi AP off, free heap %u\n", ESP.getFreeHeap());
 }
 
@@ -371,6 +530,31 @@ void task_wifi(void *parameters)
         if (apRunning)
         {
             serviceSockets();
+            static unsigned long belowFloorSinceMs = 0;
+            if (ESP.getFreeHeap() >= WIFI_HEAP_FLOOR)
+            {
+                belowFloorSinceMs = 0;
+            }
+            else if (belowFloorSinceMs == 0)
+            {
+                belowFloorSinceMs = millis();
+            }
+            else if (millis() - belowFloorSinceMs >= WIFI_HEAP_FLOOR_HOLD_MS)
+            {
+                belowFloorSinceMs = 0;
+                Serial.printf("Wi-Fi AP: free heap %u below floor, dropping all Wi-Fi clients and stations\n", ESP.getFreeHeap());
+                for (int i = 0; i < WIFI_MAX_CLIENTS; i++)
+                {
+                    dropClient(i, "heap floor");
+                }
+                esp_wifi_deauth_sta(0); // 0 = every station
+            }
+            static unsigned long lastHeapLogMs = 0;
+            if (millis() - lastHeapLogMs >= WIFI_HEAP_LOG_MS)
+            {
+                lastHeapLogMs = millis();
+                Serial.printf("Wi-Fi AP: %d station(s), free heap %u, min %u, largest block %u\n", stations, ESP.getFreeHeap(), ESP.getMinFreeHeap(), ESP.getMaxAllocHeap());
+            }
         }
         else
         {

@@ -35,6 +35,7 @@ struct OASMANJoystickState
 };
 // OASMANControllerData previousControllerData[BP32_MAX_GAMEPADS];
 OASMANJoystickState oasmanJoystickState[BP32_MAX_GAMEPADS];
+bool joystickLoop2(ControllerPtr ctl, bool right, bool allowed);
 
 // This callback gets called any time a new gamepad is connected.
 // Up to 4 gamepads can be connected at the same time.
@@ -75,6 +76,10 @@ void onConnectedController(ControllerPtr ctl)
 
 void onDisconnectedController(ControllerPtr ctl)
 {
+    // close any valves this gamepad's sticks were holding open
+    joystickLoop2(ctl, false, false);
+    joystickLoop2(ctl, true, false);
+
     bool foundController = false;
 
     for (int i = 0; i < BP32_MAX_GAMEPADS; i++)

@@ -1089,7 +1089,8 @@ enum AuthResult {
 
 When `CONFIG_WIFI_AP_ENABLED` is set, the manifold also serves the same protocol over Wi-Fi. It exists for the PSP client in `PSP_Firmware/` and is off by default because it shares the radio with BLE and Bluepad32.
 
-- **Access point:** open (no Wi-Fi password), SSID = the BLE broadcast name, manifold at `192.168.4.1` with DHCP, at most 2 stations. The `AuthPacket` passkey is the only gate, the same as BLE.
+- **Access point:** open (no Wi-Fi password), 802.11b/g only, SSID = the BLE broadcast name, manifold at `192.168.4.1` with DHCP, at most 2 stations. The `AuthPacket` passkey is the only gate, the same as BLE.
+- **Abuse limits:** anyone in range can join, so Wi-Fi can never starve BLE. A client that stops reading gets no new frames once ~3 TCP buffers are queued for it, dropped clients are reset (RST) instead of lingering, and if free heap stays under `WIFI_HEAP_FLOOR` (12 KB) for 0.5 s every Wi-Fi client and station is dropped.
 - **Server:** TCP port `OAS_WIFI_TCP_PORT` (7272), at most `WIFI_MAX_CLIENTS` (2) clients.
 - **Framing:** every frame in both directions is exactly `OAS_WIFI_FRAME_SIZE` (105) bytes: one `OasWifiChannel` byte followed by a 104-byte `BTOasPacket`.
 
