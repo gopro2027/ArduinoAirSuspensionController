@@ -1,3 +1,4 @@
 build/
 test_protocol
 test_protocol.exe
+config.bin
