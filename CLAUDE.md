@@ -15,6 +15,7 @@ Three programs, one wire protocol:
 - **Manifold (`OASMan_ESP32/`)** is the **BLE peripheral/server** bolted to the air manifold. It owns all physical actuation and safety enforcement — 8 solenoids (IN+OUT per corner), 4 pressure sensors via ADS1115, compressor, 128×64 SSD1306 OLED. ESP32-WROOM, `espressif32@6.10.0` + a **forked Bluepad32 framework** (PS3/PS4/Xbox gamepad input).
 - **Wireless Controller (`Wireless_Controller/`)** and **Mobile App (`MobileApp/oasman_mobile/`)** are **BLE clients** of the manifold. The controller is an ESP32-S3 Waveshare touch LCD with an LVGL 9.x UI (`pioarduino 55.03.37`, NimBLE); the app is Flutter (`flutter_blue_plus`), feature-behind the controller and Android-only.
 - **The contract between them** is `BTOasPacket` (a fixed 104-byte command struct) exchanged over three GATT characteristics (STATUS / REST / VALVECONTROL). It is defined once in `ESP32_SHARED_LIBS/src/BTOas.h` and mirrored byte-for-byte in the Dart app. Changing it touches all three programs at once (see Hard rules).
+- **PSP client (`PSP_Firmware/`)** is a PSP homebrew app (C, pspdev). The PSP has no BLE, so it uses the manifold's opt-in **Wi-Fi transport**: an open AP plus TCP port 7272 carrying the same `BTOasPacket`s in fixed 105-byte frames (channel byte + packet), served by `OASMan_ESP32/src/wifi/wifi_server.cpp`. It's gated by `CONFIG_WIFI_AP_ENABLED` (default off), and the protocol is mirrored in `PSP_Firmware/src/core/oas_protocol.h`. Spec: "Wi-Fi Transport" in `OASMan_ESP32/BLE_API_DOCUMENTATION.md`.
 - **`ESP32_SHARED_LIBS/`** is compiled into *both* firmwares via `lib_extra_dirs = ../ESP32_SHARED_LIBS/`. It holds `user_defines.h` (config, pin maps, safety limits — board-version-conditional), the `BTOas.*` protocol, and the OTA client + Cloudflare worker sources. A change here rebuilds both firmwares.
 - **OTA** (`directdownload.*` + workers in `ESP32_SHARED_LIBS/src/`): the device GETs `oasman-ota.gopro2027.workers.dev` with its `FIRMWARE_RELEASE_NAME` + installed tag; the worker compares against the latest GitHub release and returns `204` (up-to-date) or `200` + firmware bytes streamed through `Update.writeStream()`. Flow: `ESP32_SHARED_LIBS/src/oasman-ota_flowchart.md`.
 
@@ -46,6 +47,12 @@ flutter analyze        # lint (analysis_options.yaml)
 flutter build apk      # release APK
 ```
 
+**PSP app** (from the repo root, via Docker's `pspdev/pspdev` image; output `PSP_Firmware/build/EBOOT.PBP`):
+
+```bash
+docker run --rm -v "${PWD}:/src" -w /src/PSP_Firmware pspdev/pspdev sh -c "psp-cmake -B build && cmake --build build"
+```
+
 ## Releases
 
 Official firmware is cut by the GitHub Actions workflow `.github/workflows/main.yml` — manual `workflow_dispatch` taking a `version_num` input. It builds every shipping variant's `*_release` env and publishes the `.bin`s as a GitHub release.
@@ -75,7 +82,7 @@ Start non-trivial sessions with **project-manager** (it runs a 5-question startu
 ## Hard rules (do not violate)
 
 1. **Name the build env** in any build/flash instruction — manifold and controller are different chips on different platform stacks; "it builds" without an env is not evidence.
-2. **The BLE protocol never moves on one side alone.** A change to `BTOas.h` packets or the GATT contract must update firmware + controller + the Flutter app together. It is a breaking change by default.
+2. **The BLE protocol never moves on one side alone.** A change to `BTOas.h` packets, the GATT contract or the Wi-Fi framing must update firmware + controller + the Flutter app (+ the PSP mirror where it uses that packet) together. It is a breaking change by default.
 3. **`ESP32_SHARED_LIBS` changes rebuild both firmwares.**
 4. **Safety limits are sacred:** never exceed or disable `MAX_PRESSURE_SAFETY`; no all-corner-dump default; define the safe state on BLE/power/sensor loss; the AI fill model bounds but never overrides hard limits; preserve corner order FP/RP/FD/RD.
 5. **A failed OTA must never brick a device** — every fail path stays bootable; bump `BINARY_CACHE_VERSION` on any OTA response-format change and test on real ESP32 `HTTPClient`.

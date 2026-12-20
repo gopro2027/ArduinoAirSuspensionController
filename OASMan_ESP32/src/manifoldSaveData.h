@@ -64,6 +64,7 @@ public:
     Preferencable sensorlessLeveling;
     Preferencable airOutOnShutoff;
     Preferencable ebrakeConnected;
+    Preferencable wifiApEnabled;
     Preferencable heightSensorMode;
     Preferencable bagMaxPressure;
     Preferencable blePasskey;
@@ -109,6 +110,7 @@ headerDefineSaveFunc(maintainPressure, bool);
 headerDefineSaveFunc(sensorlessLeveling, bool);
 headerDefineSaveFunc(airOutOnShutoff, bool);
 headerDefineSaveFunc(ebrakeConnected, bool);
+headerDefineSaveFunc(wifiApEnabled, bool);
 headerDefineSaveFunc(heightSensorMode, bool);
 headerDefineSaveFunc(baseProfile, byte);
 headerDefineSaveFunc(raiseOnPressure, bool);

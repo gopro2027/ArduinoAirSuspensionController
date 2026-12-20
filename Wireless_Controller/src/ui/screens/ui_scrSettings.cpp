@@ -214,6 +214,13 @@ static void ebrake_connected_handler(void *data)
     log_i("Pressed ebrake connected %i", value);
 }
 
+static void wifi_ap_handler(void *data)
+{
+    bool value = (bool)data;
+    setManifoldConfigValuesFlag(ConfigFlagsBit::CONFIG_WIFI_AP_ENABLED, value);
+    log_i("Pressed wifi ap %i", value);
+}
+
 
 static void aux_output_switch_handler(void *data)
 {
@@ -510,6 +517,7 @@ void ScrSettings::init(lv_obj_t *parent)
 
     this->ui_safetymode = new Option(basic_settings_page, OptionType::ON_OFF, "Safety Mode", {.INT = 0}, safety_mode_handler);
     this->ui_ebrakeConnected = new Option(basic_settings_page, OptionType::ON_OFF, "Ebrake connected", {.INT = 0}, ebrake_connected_handler);
+    this->ui_wifiAp = new Option(basic_settings_page, OptionType::ON_OFF, "WiFi AP (PSP)", {.INT = 0}, wifi_ap_handler);
 
 #if ENABLE_DETECT_PRESSURE_SENSORS_BUTTON
     allOptions.push_back(new Option(basic_settings_page, OptionType::BUTTON, "Detect Pressure Sensors", {.STRING = test}, [](void *data)
@@ -1341,6 +1349,7 @@ void ScrSettings::loop()
 #endif
         this->ui_safetymode->setBooleanValue((flags & (1 << ConfigFlagsBit::CONFIG_SAFETY_MODE)) != 0, false);
         this->ui_ebrakeConnected->setBooleanValue((flags & (1 << ConfigFlagsBit::CONFIG_EBRAKE_CONNECTED)) != 0, false);
+        this->ui_wifiAp->setBooleanValue((flags & (1 << ConfigFlagsBit::CONFIG_WIFI_AP_ENABLED)) != 0, false);
         bool heightSensorMode = (flags & (1 << ConfigFlagsBit::CONFIG_HEIGHT_SENSOR_MODE)) != 0;
         this->ui_heightsensormode->setSelectedOption(heightSensorMode ? 1 : 0);
         this->updateLevelModeOptionsVisibility(heightSensorMode);
@@ -1388,6 +1397,7 @@ void ScrSettings::cleanup()
 #endif
     delete ui_safetymode;
     delete ui_ebrakeConnected;
+    delete ui_wifiAp;
     delete ui_heightsensormode;
     s_heightSensorModeRadio = NULL;
     delete ui_calibrateMinHeight;
