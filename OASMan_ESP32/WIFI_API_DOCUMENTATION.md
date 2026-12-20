@@ -225,7 +225,7 @@ General rules:
 - Only some commands reply. Replies arrive on channel 0 in between STATUS frames. There are no request ids: match a reply by its `cmd` (and the profile index for presets).
 - A `GETCONFIGVALUES` packet can arrive **unprompted** at any time: when any client changes a setting, or when the manifold changes one itself. Always handle it.
 - Each connection has a reply queue of 10. Keep fewer than 10 requests waiting for replies, or later replies are dropped.
-- **Profiles** (presets) are indices **0-4**. The controller shows them as presets 1-5. The firmware does not range-check every command, so never send an index outside 0-4.
+- **Profiles** (presets) are indices **0-4**. The controller shows them as presets 1-5. Commands with any other index are ignored without a reply. Older firmware didn't check, so never send one.
 
 ### `PRESETREPORT` (cmd 18): read a preset
 
@@ -233,7 +233,7 @@ Request:
 
 | Args offset | Type | Value |
 |---|---|---|
-| 8 | `uint16` | profile index 0-4 (this is `args16[4]`, **not** offset 0) |
+| 8 | `uint16` | profile index 0-4 (this is `args16[4]`, **not** offset 0); any other index gets no reply |
 
 Reply, `cmd` 18:
 
@@ -256,7 +256,7 @@ No reply. The manifold fills or dumps each corner to the preset's targets. Watch
 
 | Args offset | Type | Value |
 |---|---|---|
-| 0 | `uint32` | profile index 0-4 (**must** be 0-4: not range-checked) |
+| 0 | `uint32` | profile index 0-4 |
 
 No reply. Stores the four current corner values into that profile. Re-read it with `PRESETREPORT` to confirm.
 
