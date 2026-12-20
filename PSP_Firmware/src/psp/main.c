@@ -162,7 +162,7 @@ int main(void) {
 
         switch (g_phase) {
         case APP_SETUP:
-            oas_ui_draw_message("Setup", "1. Turn on 'WiFi AP (PSP)' in the OAS-Man controller or app.",
+            oas_ui_draw_message("Setup", "1. Turn on 'WiFi Access Point' in the controller or app.",
                                 "2. Save its open network in PSP Settings > Network Settings.", "X continue");
             if (pressed & PSP_CTRL_CROSS) {
                 oas_onboard_scan_profiles(&g_onboard);
@@ -209,7 +209,7 @@ int main(void) {
         }
 
         case APP_NET_ERROR:
-            oas_ui_draw_message("Could not join the manifold's Wi-Fi", "Is 'WiFi AP (PSP)' on and the WLAN switch up?",
+            oas_ui_draw_message("Could not join the manifold's Wi-Fi", "Is 'WiFi Access Point' on and the WLAN switch up?",
                                 oas_net_debug_str(), "X retry   SELECT setup");
             if (pressed & PSP_CTRL_CROSS) start_ap(t);
             if (pressed & PSP_CTRL_SELECT) go_to_setup(t);

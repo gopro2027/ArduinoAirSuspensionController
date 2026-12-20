@@ -34,8 +34,8 @@ The Wi-Fi API carries exactly the same packets as the manifold's Bluetooth LE AP
 
 The access point is **off by default**. A client cannot switch it on over Wi-Fi. The owner turns it on once and the setting persists across reboots:
 
-- Wireless controller: **Settings > Basic settings > WiFi AP (PSP)**
-- Mobile app: setup page, **WiFi AP (PSP)** switch
+- Wireless controller: **Settings > Basic settings > WiFi Access Point**
+- Mobile app: setup page, **WiFi Access Point** switch
 - Any BLE client: set config flag bit 8 (`CONFIG_WIFI_AP_ENABLED`, see [section 9](#9-reading-and-changing-settings))
 
 The AP starts within about 250 ms of the setting being turned on.

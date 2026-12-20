@@ -1691,7 +1691,7 @@ class SettingsPageState extends State<SettingsPage> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     const Text(
-                      'WiFi AP (PSP)',
+                      'WiFi Access Point',
                       style: TextStyle(
                         color: Colors.white,
                         fontSize: 16,

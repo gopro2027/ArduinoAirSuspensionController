@@ -517,7 +517,7 @@ void ScrSettings::init(lv_obj_t *parent)
 
     this->ui_safetymode = new Option(basic_settings_page, OptionType::ON_OFF, "Safety Mode", {.INT = 0}, safety_mode_handler);
     this->ui_ebrakeConnected = new Option(basic_settings_page, OptionType::ON_OFF, "Ebrake connected", {.INT = 0}, ebrake_connected_handler);
-    this->ui_wifiAp = new Option(basic_settings_page, OptionType::ON_OFF, "WiFi AP (PSP)", {.INT = 0}, wifi_ap_handler);
+    this->ui_wifiAp = new Option(basic_settings_page, OptionType::ON_OFF, "WiFi Access Point", {.INT = 0}, wifi_ap_handler);
 
 #if ENABLE_DETECT_PRESSURE_SENSORS_BUTTON
     allOptions.push_back(new Option(basic_settings_page, OptionType::BUTTON, "Detect Pressure Sensors", {.STRING = test}, [](void *data)

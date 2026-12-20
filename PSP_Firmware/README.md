@@ -29,7 +29,7 @@ Needs a PSP running custom firmware (or PPSSPP). Copy `EBOOT.PBP` to `PSP/GAME/O
 
 ## Setup
 
-1. Turn on **WiFi AP (PSP)** on the manifold: controller **Settings > Basic settings**, or the mobile app's setup page. It is off by default and the setting survives reboots.
+1. Turn on **WiFi Access Point** on the manifold: controller **Settings > Basic settings**, or the mobile app's setup page. It is off by default and the setting survives reboots.
 2. On the PSP, go to **Settings > Network Settings > Infrastructure Mode**, create a connection to the open network named after the manifold (its BLE name), and leave the address settings on **Easy / automatic**. The manifold is always `192.168.4.1`.
 3. Flip the PSP's WLAN switch on and start the app. Pick that network profile, then enter the manifold's 6-digit passkey (`BLE_PASSKEY`, the same one the controller and app use). Both are saved to `config.bin` next to the EBOOT.
 
@@ -49,7 +49,7 @@ The passkey is the only protection: the network itself is open, so anyone nearby
 
 △/✕ only act after they've been released once on the dashboard, so a ✕ still held from a menu can't start a dump. Valves close as soon as you let go, when the signal is lost and when the app exits. If the PSP stops talking altogether (sleep, WLAN switch off, out of range), the manifold drops it and closes its valves: within 1 second while a valve is held, 3 seconds otherwise.
 
-If the manifold crashes or hits a watchdog reset, the AP stays off after the reboot. Toggle **WiFi AP (PSP)** off and on to bring it back.
+If the manifold crashes or hits a watchdog reset, the AP stays off after the reboot. Toggle **WiFi Access Point** off and on to bring it back.
 
 ## Developing without a manifold
 

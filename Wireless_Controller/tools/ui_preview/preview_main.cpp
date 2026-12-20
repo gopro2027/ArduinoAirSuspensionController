@@ -469,7 +469,7 @@ static void scenario()
     run(300);
     shot("settings_game_controller");
     settingsSection("Basic settings", "settings_basic");
-    pressAt(optionValue("WiFi AP (PSP)"), 80); // config flag round-trips through the sim manifold
+    pressAt(optionValue("WiFi Access Point"), 80); // config flag round-trips through the sim manifold
     run(400);
     shot("settings_basic_wifi_ap_on");
     if ((*util_configValues._configFlagsBits() & (1 << CONFIG_WIFI_AP_ENABLED)) == 0)
@@ -477,7 +477,7 @@ static void scenario()
         printf("!! WiFi AP flag not set after toggling\n");
         failures++;
     }
-    pressAt(optionValue("WiFi AP (PSP)"), 80);
+    pressAt(optionValue("WiFi Access Point"), 80);
     run(400);
     settingsSection("Levelling Mode", "settings_levelling");
     settingsSection("Auxillary Output", "settings_aux");
