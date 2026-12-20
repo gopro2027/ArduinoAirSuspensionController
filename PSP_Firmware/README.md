@@ -1,6 +1,6 @@
 # OAS-Man PSP client
 
-A homebrew Sony PSP app that controls an OAS-Man manifold. The PSP has no Bluetooth LE, so it uses the manifold's optional **Wi-Fi transport**: an open access point plus TCP port 7272, carrying the same `BTOasPacket` commands as BLE. The spec is "Wi-Fi Transport" in [`OASMan_ESP32/BLE_API_DOCUMENTATION.md`](../OASMan_ESP32/BLE_API_DOCUMENTATION.md).
+A homebrew Sony PSP app that controls an OAS-Man manifold. The PSP has no Bluetooth LE, so it uses the manifold's optional **Wi-Fi transport**: an open access point plus TCP port 7272, carrying the same `BTOasPacket` commands as BLE. The spec is [`OASMan_ESP32/WIFI_API_DOCUMENTATION.md`](../OASMan_ESP32/WIFI_API_DOCUMENTATION.md).
 
 What it does (v1):
 - live corner and tank pressures, compressor / adjusting / stable / parked state

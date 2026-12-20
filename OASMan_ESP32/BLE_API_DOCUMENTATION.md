@@ -464,7 +464,7 @@ StartwebPacket packet("MyWiFi", "password123");
 
 **Structure**:
 
-- `args32()[0]`: `int profileIndex` - Profile to query
+- `args16()[4]`: `uint16_t profileIndex` - Profile to query (0-4), the same slot the reply uses
 
 **Response**: Server responds with `PresetPacket` containing profile pressures
 
@@ -654,6 +654,7 @@ RfCommandPacket packet(RF_COMMAND_BUTTON_ASSIGN, RF_BUTTON_A, 2); // Assign butt
 - `args8()[10]`: `uint8_t` - AI percentage (0-100). Progress toward full AI-weighted valve timing: 100% once every model has `AI_LEARN_RATIO_NUM` (150) samples, i.e. the AI is fully driving. Not progress toward the `LEARN_SAVE_COUNT` (300) collection ceiling. As of manifold schema 5.
 - `args8()[11]`: `uint8_t` - reserved, always 0 (formerly AI ready bitset; removed in manifold schema 5, which blends the AI in gradually by `trainedSampleCount` rather than exposing a per-model ready flag). Byte kept for wire compatibility.
 - `args32()[3]`: `uint32_t` - Status bitset (see below)
+- `args16()[8]`: `uint16_t` - Manifold battery voltage in mV, 0 = no reading (older manifolds always send 0)
 
 **Status Bitset Flags** (bits in `args32()[3]`). Only live status flags; user-config toggles (maintain pressure, rise on start, etc.) are in `ConfigValuesPacket` as `configFlagsBits`.
 
@@ -1088,6 +1089,8 @@ enum AuthResult {
 ## Wi-Fi Transport (PSP client)
 
 When `CONFIG_WIFI_AP_ENABLED` is set, the manifold also serves the same protocol over Wi-Fi. It exists for the PSP client in `PSP_Firmware/` and is off by default because it shares the radio with BLE and Bluepad32.
+
+Writing a client for it? [WIFI_API_DOCUMENTATION.md](WIFI_API_DOCUMENTATION.md) is the complete guide, with byte offsets, examples and client rules.
 
 - **Access point:** open (no Wi-Fi password), 802.11b/g only, SSID = the BLE broadcast name, manifold at `192.168.4.1` with DHCP, at most 2 stations. The `AuthPacket` passkey is the only gate, the same as BLE.
 - **Abuse limits:** anyone in range can join, so Wi-Fi can never starve BLE. A client that stops reading gets no new frames once ~3 TCP buffers are queued for it, dropped clients are reset (RST) instead of lingering, and if free heap stays under `WIFI_HEAP_FLOOR` (12 KB) for 0.5 s every Wi-Fi client and station is dropped.
