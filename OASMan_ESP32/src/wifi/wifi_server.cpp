@@ -518,12 +518,17 @@ void task_wifi(void *parameters)
             {
                 apRunning = startAp();
                 startFailed = !apRunning;
+                if (apRunning)
+                {
+                    bleSetGamepadSniff(true); // gamepads that connect later are switched by bp32's connect callback
+                }
                 Serial.printf("Wi-Fi task stack headroom (bytes): %u\n", uxTaskGetStackHighWaterMark(NULL));
             }
             else if (!wanted && apRunning)
             {
                 stopAp();
                 apRunning = false;
+                bleSetGamepadSniff(false);
             }
         }
 

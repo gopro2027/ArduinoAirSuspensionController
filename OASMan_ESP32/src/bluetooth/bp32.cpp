@@ -5,6 +5,7 @@
 // http://retro.moe/unijoysticle2
 
 #include "bp32.h"
+#include "ble.h"
 
 //
 // README FIRST, README FIRST, README FIRST
@@ -68,6 +69,10 @@ void onConnectedController(ControllerPtr ctl)
     if (!foundEmptySlot)
     {
         Serial.println("CALLBACK: Controller connected, but could not found empty slot");
+    }
+    if (getwifiApEnabled())
+    {
+        bleSetGamepadSniff(true); // an active gamepad link starves the Wi-Fi AP
     }
 
     // controller paired, turn back off allow pairing

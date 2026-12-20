@@ -2,6 +2,12 @@
 #include "esp_bt.h"
 #include "wifi/wifi_server.h"
 #include <functional>
+extern "C"
+{
+#include "uni_hid_device.h" // Bluepad32's device table, for each gamepad's ACL handle; the header has no C++ guard
+}
+
+#define GAMEPAD_SNIFF_SLOTS 18 // 11.25 ms; the manifold only reads gamepads every 100 ms anyway
 
 struct BtstackCall
 {
@@ -634,6 +640,23 @@ void transportClientGone(uint16_t client)
     runOnBtstackThread([client]() {
         removeAuthed(client);
         releaseHeldValves(); // same as a BLE disconnect: never leave a valve open
+    });
+}
+
+// An active gamepad link leaves the SoftAP almost no airtime (Espressif rates SoftAP + BR/EDR as unstable); sniff mode frees it between reports
+void bleSetGamepadSniff(bool on)
+{
+    runOnBtstackThread([on]() {
+        for (int i = 0; i < CONFIG_BLUEPAD32_MAX_DEVICES; i++)
+        {
+            uni_hid_device_t *d = uni_hid_device_get_instance_for_idx(i);
+            if (d == nullptr || !d->conn.connected || gap_get_connection_type(d->conn.handle) != GAP_CONNECTION_ACL)
+            {
+                continue;
+            }
+            uint8_t status = on ? gap_sniff_mode_enter(d->conn.handle, GAMEPAD_SNIFF_SLOTS, GAMEPAD_SNIFF_SLOTS, 4, 2) : gap_sniff_mode_exit(d->conn.handle);
+            Serial.printf("BP32: gamepad link %04x sniff %s, status %u\n", d->conn.handle, on ? "on" : "off", status);
+        }
     });
 }
 
