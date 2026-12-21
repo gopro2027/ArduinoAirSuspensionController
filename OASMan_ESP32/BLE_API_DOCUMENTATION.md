@@ -16,6 +16,7 @@ This document provides a complete guide for implementing a BLE client to connect
   - [Service and Characteristics](#service-and-characteristics)
   - [Packet Types](#packet-types)
   - [Constants and Enums](#constants-and-enums)
+- [Wi-Fi Transport (PSP client)](#wi-fi-transport-psp-client)
 
 ---
 
@@ -463,7 +464,7 @@ StartwebPacket packet("MyWiFi", "password123");
 
 **Structure**:
 
-- `args32()[0]`: `int profileIndex` - Profile to query
+- `args16()[4]`: `uint16_t profileIndex` - Profile to query (0-4), the same slot the reply uses
 
 **Response**: Server responds with `PresetPacket` containing profile pressures
 
@@ -493,7 +494,7 @@ StartwebPacket packet("MyWiFi", "password123");
 - `args8()[12+10]`: `uint8_t compressorCrankOffset` - Seconds the compressor is held off after accessory power arrives (default 5)
 - `args32()[6]`: `AuxillaryOutputModePayload auxillaryOutputConfig` - Auxillary output mode/timeUnit/time/interval (4 bytes)
 
-**ConfigFlagsBit** (bits in `configFlagsBits`): Bit 0 = CONFIG_MAINTAIN_PRESSURE, 1 = CONFIG_RISE_ON_START, 2 = CONFIG_AIR_OUT_ON_SHUTOFF, 3 = CONFIG_HEIGHT_SENSOR_MODE, 4 = CONFIG_SAFETY_MODE, 5 = CONFIG_AI_STATUS_ENABLED (retired, reserved), 6 = CONFIG_SENSORLESS_LEVELING, 7 = CONFIG_EBRAKE_CONNECTED (off = manifold ignores the e-brake input, default off). CONFIG_MAINTAIN_PRESSURE holds the last set pressure/height: small deviations are corrected both ways once the vehicle is stationary, and a large drop airs up immediately (anti-leak, never vents).
+**ConfigFlagsBit** (bits in `configFlagsBits`): Bit 0 = CONFIG_MAINTAIN_PRESSURE, 1 = CONFIG_RISE_ON_START, 2 = CONFIG_AIR_OUT_ON_SHUTOFF, 3 = CONFIG_HEIGHT_SENSOR_MODE, 4 = CONFIG_SAFETY_MODE, 5 = CONFIG_AI_STATUS_ENABLED (retired, reserved), 6 = CONFIG_SENSORLESS_LEVELING, 7 = CONFIG_EBRAKE_CONNECTED (off = manifold ignores the e-brake input, default off). 8 = CONFIG_WIFI_AP_ENABLED (manifold runs the open Wi-Fi AP + TCP transport described in [Wi-Fi Transport](#wi-fi-transport-psp-client), default off). CONFIG_MAINTAIN_PRESSURE holds the last set pressure/height: small deviations are corrected both ways once the vehicle is stationary, and a large drop airs up immediately (anti-leak, never vents).
 
 **Usage**:
 
@@ -653,6 +654,7 @@ RfCommandPacket packet(RF_COMMAND_BUTTON_ASSIGN, RF_BUTTON_A, 2); // Assign butt
 - `args8()[10]`: `uint8_t` - AI percentage (0-100). Progress toward full AI-weighted valve timing: 100% once every model has `AI_LEARN_RATIO_NUM` (150) samples, i.e. the AI is fully driving. Not progress toward the `LEARN_SAVE_COUNT` (300) collection ceiling. As of manifold schema 5.
 - `args8()[11]`: `uint8_t` - reserved, always 0 (formerly AI ready bitset; removed in manifold schema 5, which blends the AI in gradually by `trainedSampleCount` rather than exposing a per-model ready flag). Byte kept for wire compatibility.
 - `args32()[3]`: `uint32_t` - Status bitset (see below)
+- `args16()[8]`: `uint16_t` - Manifold battery voltage in mV, 0 = no reading (older manifolds always send 0)
 
 **Status Bitset Flags** (bits in `args32()[3]`). Only live status flags; user-config toggles (maintain pressure, rise on start, etc.) are in `ConfigValuesPacket` as `configFlagsBits`.
 
@@ -1081,6 +1083,32 @@ enum AuthResult {
     AUTHRESULT_UPDATEKEY = 3
 };
 ```
+
+---
+
+## Wi-Fi Transport (PSP client)
+
+When `CONFIG_WIFI_AP_ENABLED` is set, the manifold also serves the same protocol over Wi-Fi. It exists for the PSP client in `PSP_Firmware/` and is off by default because it shares the radio with BLE and Bluepad32.
+
+Writing a client for it? [WIFI_API_DOCUMENTATION.md](WIFI_API_DOCUMENTATION.md) is the complete guide, with byte offsets, examples and client rules.
+
+- **Access point:** open (no Wi-Fi password), 802.11b/g only, SSID = the BLE broadcast name, manifold at `192.168.4.1` with DHCP, at most 2 stations. The `AuthPacket` passkey is the only gate, the same as BLE.
+- **Abuse limits:** anyone in range can join, so Wi-Fi can never starve BLE. A client that stops reading gets no new frames once ~3 TCP buffers are queued for it, dropped clients are reset (RST) instead of lingering, and if free heap stays under `WIFI_HEAP_FLOOR` (12 KB) for 0.5 s every Wi-Fi client and station is dropped.
+- **Gamepads:** while the AP is on, Bluepad32 gamepads are put in Bluetooth sniff mode (11.25 ms). An active Classic link otherwise leaves the AP so little airtime that pings lose 50-80%. Gamepads still work normally (the manifold reads them every 100 ms) but reconnect about a second slower.
+- **Server:** TCP port `OAS_WIFI_TCP_PORT` (7272), at most `WIFI_MAX_CLIENTS` (2) clients.
+- **Framing:** every frame in both directions is exactly `OAS_WIFI_FRAME_SIZE` (105) bytes: one `OasWifiChannel` byte followed by a 104-byte `BTOasPacket`.
+
+| Channel | Value | Direction | Payload |
+|---|---|---|---|
+| `OAS_WIFI_CHANNEL_REST` | 0 | both | `BTOasPacket`, same as the REST characteristic |
+| `OAS_WIFI_CHANNEL_STATUS` | 1 | manifold -> client | `StatusPacket`, every 250 ms once authed |
+| `OAS_WIFI_CHANNEL_VALVECONTROL` | 2 | client -> manifold | first 4 bytes = little-endian valve bitset, rest zero |
+| `OAS_WIFI_CHANNEL_PING` | 3 | client -> manifold | zeros; heartbeat only |
+
+- **Auth:** send an `AuthPacket` (`AUTHRESULT_WAITING`) on REST within 5 s of connecting, or the manifold closes the socket. After an `AUTHRESULT_FAIL` reply the manifold closes the socket too, so each TCP connection gets one passkey guess.
+- **Heartbeat:** send PING (or any frame) at least every 1 s, and at least every 250 ms while the last VALVECONTROL frame you sent was non-zero. After 3 s with no complete frame (1 s while holding a valve) the manifold drops the client and closes every valve, exactly like a BLE disconnect. PING is consumed by the transport and does not reset the system-shutoff keep-alive timer.
+- **Start-up:** the AP starts once BLE is up. After a crash or watchdog reset it is not auto-started; toggle the setting off and on to start it.
+- **Internals:** Wi-Fi clients get ids `0xF000 + slot` (above every BLE connection handle) and share `authedClients` and `runReceivedPacket()` with BLE, so commands, replies and config broadcasts behave identically. Code: `OASMan_ESP32/src/wifi/wifi_server.cpp`.
 
 ---
 

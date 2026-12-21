@@ -41,6 +41,13 @@
 #include "directdownload.h"
 
 void ble_setup();
-int getBLEConnectedClientCount();
+int getBLEConnectedClientCount(); // authed clients on every transport (BLE + Wi-Fi)
+extern volatile bool bleSetupDone;
+
+// Entry points for non-BLE transports; they block the caller until the BTstack thread has run them
+void transportClientConnected(uint16_t client);
+void transportReceive(uint16_t client, uint8_t channel, const uint8_t *payload, uint16_t len);
+void transportClientGone(uint16_t client);
+void bleSetGamepadSniff(bool on); // not from the BTstack thread; blocks until applied
 
 #endif

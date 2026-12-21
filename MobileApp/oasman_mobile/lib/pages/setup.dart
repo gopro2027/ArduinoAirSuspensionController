@@ -1687,6 +1687,27 @@ class SettingsPageState extends State<SettingsPage> {
                     ),
                   ],
                 ),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      'WiFi Access Point',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 16,
+                      ),
+                    ),
+                    _buildSwitch(
+                      '',
+                      bm.wifiApEnabled,
+                      (value) {
+                        bm.wifiApEnabled = value;
+                        bm.refreshFromUi();
+                        _saveManifoldConfigNow();
+                      },
+                    ),
+                  ],
+                ),
                 // TextButton(
                 //   onPressed: () => _showConfirm(
                 //     title: 'Detect Pressure Sensors?',

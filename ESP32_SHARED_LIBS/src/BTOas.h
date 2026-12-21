@@ -62,7 +62,18 @@ enum ConfigFlagsBit
     CONFIG_SAFETY_MODE = 4,
     CONFIG_AI_STATUS_ENABLED = 5, // retired: manifold/controller no longer use it; bit reserved (mobile app may still read it). Do not reuse.
     CONFIG_SENSORLESS_LEVELING = 6,
-    CONFIG_EBRAKE_CONNECTED = 7 // off = ebrake wire not plugged in, manifold ignores the ebrake input
+    CONFIG_EBRAKE_CONNECTED = 7, // off = ebrake wire not plugged in, manifold ignores the ebrake input
+    CONFIG_WIFI_AP_ENABLED = 8   // manifold runs the open Wi-Fi AP + TCP server (PSP client); off by default
+};
+
+// Wi-Fi transport: fixed frames of 1 channel byte + one BTOasPacket, mirrored in PSP_Firmware/src/core/oas_protocol.h
+#define OAS_WIFI_TCP_PORT 7272
+enum OasWifiChannel : uint8_t
+{
+    OAS_WIFI_CHANNEL_REST = 0,         // both directions, payload is a BTOasPacket
+    OAS_WIFI_CHANNEL_STATUS = 1,       // manifold -> client, StatusPacket
+    OAS_WIFI_CHANNEL_VALVECONTROL = 2, // client -> manifold, first 4 bytes = little-endian valve bitset
+    OAS_WIFI_CHANNEL_PING = 3          // client -> manifold heartbeat, consumed by the transport (does not feed keep-alive)
 };
 
 enum AuthResult
@@ -172,6 +183,7 @@ struct BTOasPacket
 };
 
 #define BTOAS_PACKET_SIZE sizeof(BTOasPacket)
+#define OAS_WIFI_FRAME_SIZE (1 + BTOAS_PACKET_SIZE) // OasWifiChannel byte + packet
 
 // StatusPacket layout. Pressures use args16 slots WHEEL_* (0-3) and _TANK_INDEX (4), arg bytes 0-9
 #define _STATUS_AI_PERCENTAGE_INDEX 10 // args8 slot (arg byte 10) for AI percentage
