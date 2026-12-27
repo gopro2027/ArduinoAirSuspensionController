@@ -16,6 +16,12 @@ void Touch_Init(void)
     // I2C_Init() has already done Wire.begin on these pins; begin() below is idempotent.
     pinMode(CST9217_INT_PIN, INPUT);
 
+    pinMode(CST9217_RST_PIN_NON_C, OUTPUT);
+    digitalWrite(CST9217_RST_PIN_NON_C, LOW);
+    delay(10);
+    digitalWrite(CST9217_RST_PIN_NON_C, HIGH);
+    delay(50);
+
     touch_driver.setPins(CST9217_RST_PIN, CST9217_INT_PIN);
 
     if (!i2c_lock(100)) {

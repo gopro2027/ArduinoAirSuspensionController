@@ -9,6 +9,8 @@
 #define CST9217_SCL_PIN I2C_SCL_PIN
 #define CST9217_INT_PIN 11
 #define CST9217_RST_PIN 2
+/** Touch reset on the non-C 1.75 board. Only a test pad on the 1.75C, so both are always pulsed. */
+#define CST9217_RST_PIN_NON_C 40
 
 /** Vendor BSP ships both mirrored and no axis swap; flip here if the bench says otherwise. */
 #define CST9217_SWAP_XY  false
