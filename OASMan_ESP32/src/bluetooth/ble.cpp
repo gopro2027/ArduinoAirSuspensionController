@@ -142,15 +142,6 @@ static void disconnectClient(hci_con_handle_t client, const uint8_t *addr)
     }
 }
 
-// Wi-Fi is an open AP, so it gets one passkey guess per connection; BLE can retry until AUTH_TIMEOUT
-static void handleAuthFailed(hci_con_handle_t client)
-{
-    if (isWifiClient(client))
-    {
-        wifiKickClient(client);
-    }
-}
-
 // Based on this file: https://github.com/mo-thunderz/Esp32BlePart2/blob/main/Arduino/BLE_server_2characteristics/BLE_server_2characteristics.ino
 
 #define BLE_PUMP_TICK_MS 10 // send requests are re-issued every tick (was delay(10) between status notifies)
@@ -357,19 +348,16 @@ static void handleRestWrite(hci_con_handle_t con_handle, const uint8_t *buffer, 
         if (ap->getBleAuthResult() == AuthResult::AUTHRESULT_WAITING)
         {
             // AUTH REQUEST
-            if (ap->getBlePasskey() == getblePasskey())
+            bool passkeyCorrect = ap->getBlePasskey() == getblePasskey();
+            if (passkeyCorrect)
             {
-                ap->setBleAuthResult(AuthResult::AUTHRESULT_SUCCESS);
                 addAuthed(con_handle);
             }
-            else
-            {
-                ap->setBleAuthResult(AuthResult::AUTHRESULT_FAIL);
-            }
+            ap->setBleAuthResult(passkeyCorrect ? AuthResult::AUTHRESULT_SUCCESS : AuthResult::AUTHRESULT_FAIL);
             sendRestToClient(ap, con_handle);
-            if (ap->getBleAuthResult() == AuthResult::AUTHRESULT_FAIL)
+            if (!passkeyCorrect && isWifiClient(con_handle)) // open AP: one passkey guess per connection; BLE can retry until AUTH_TIMEOUT
             {
-                handleAuthFailed(con_handle);
+                wifiKickClient(con_handle); // after the reply is queued, or the kick could beat it
             }
             //  memcpy(rest_characteristic_data, ap->tx(), BTOAS_PACKET_SIZE);
             //  att_server_notify_SAFE(con_handle, rest_characteristic_value_handle, rest_characteristic_data, BTOAS_PACKET_SIZE);
