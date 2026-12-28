@@ -1,0 +1,12 @@
+partdown 3
+part "M2 x 6 screw" {
+  bought
+  designation "ISO 7045 M2 x 6"
+  material "304 stainless"
+  color "#b9bcc2"
+  sketch head_plan on xy { outline = circle(d: 3.8 mm) }
+  head = extrude(head_plan, 1.6 mm)
+  sketch shank_plan on xy { outline = circle(d: 2 mm) }
+  shank = extrude(shank_plan, 6 mm, down: true)
+  frame under_head = place(origin: [0, 0, 0], z: [0, 0, 1])
+}
