@@ -28,6 +28,7 @@ interface Device {
 	group: DeviceGroup;
 	desc?: string;
 	link?: string;
+	model?: string; // 3D printable case
 	img?: string; // product photo, relative to this page (see img/)
 }
 
@@ -99,6 +100,7 @@ const DEVICES: Device[] = [
 		name: '1.75" Round AMOLED Waveshare Controller',
 		group: "Controller",
 		link: "https://www.waveshare.com/esp32-s3-touch-amoled-1.75.htm",
+		model: "https://github.com/gopro2027/ArduinoAirSuspensionController/blob/main/3d%20Prints/Waveshare%201.75%20Gauge%20Housing%2052mm.stl",
 		img: "img/controller_ws1p75.jpg",
 	},
 	{ id: "controller_cyd3p2", name: '3.2" CYD Capacitive Controller', group: "Legacy" },
@@ -368,6 +370,17 @@ function DeviceStep({
 											onClick={(e) => e.stopPropagation()}
 										>
 											Product page ↗
+										</a>
+									)}
+									{d.model && (
+										<a
+											className="device-link"
+											href={d.model}
+											target="_blank"
+											rel="noreferrer"
+											onClick={(e) => e.stopPropagation()}
+										>
+											3D printable gauge housing ↗
 										</a>
 									)}
 								</div>
