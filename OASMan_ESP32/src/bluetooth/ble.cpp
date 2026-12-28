@@ -1,6 +1,13 @@
 #include "ble.h"
 #include "esp_bt.h"
+#include "wifi/wifi_server.h"
 #include <functional>
+extern "C"
+{
+#include "uni_hid_device.h" // Bluepad32's device table, for each gamepad's ACL handle; the header has no C++ guard
+}
+
+#define GAMEPAD_SNIFF_SLOTS 18 // 11.25 ms; the manifold only reads gamepads every 100 ms anyway
 
 struct BtstackCall
 {
@@ -106,6 +113,35 @@ namespace packetMover
 
 #pragma endregion
 
+// Wi-Fi client ids go to the Wi-Fi transport, BLE handles to the BLE notify queue
+static void sendRestToClient(BTOasPacket *packet, hci_con_handle_t client)
+{
+    if (isWifiClient(client))
+    {
+        wifiQueueRest(client, packet);
+    }
+    else
+    {
+        packetMover::sendRestPacket(packet, client);
+    }
+}
+
+static void disconnectClient(hci_con_handle_t client, const uint8_t *addr)
+{
+    if (isWifiClient(client))
+    {
+        wifiKickClient(client);
+    }
+    else if (!isBTDeviceARegisteredController(addr)) // BLE only: a Wi-Fi client's zeroed addr matches empty allow-list slots
+    {
+        gap_disconnect(client);
+    }
+    else
+    {
+        log_i("Client is a registered controller, not disconnecting: %s", bd_addr_to_str(addr));
+    }
+}
+
 // Based on this file: https://github.com/mo-thunderz/Esp32BlePart2/blob/main/Arduino/BLE_server_2characteristics/BLE_server_2characteristics.ino
 
 #define BLE_PUMP_TICK_MS 10 // send requests are re-issued every tick (was delay(10) between status notifies)
@@ -186,14 +222,7 @@ void checkConnectedClients()
                 // not authed, go ahead and disconnect
                 log_i("Client auth timed out... disconnecting: %i", (*iter).conn_id);
 
-                if (!isBTDeviceARegisteredController((*iter).addr))
-                {
-                    gap_disconnect((*iter).conn_id);
-                }
-                else
-                {
-                    log_i("Client is a registered controller, not disconnecting: %s", bd_addr_to_str((*iter).addr));
-                }
+                disconnectClient((*iter).conn_id, (*iter).addr);
             }
             // remove
             iter = connectedClientTimer.erase(iter);
@@ -271,7 +300,7 @@ static unsigned int valveTableValues = 0;
 // holding a valve open, and nothing would ever write the closing bitset - leaving that
 // solenoid energized indefinitely. On any disconnect, force the bitset back to 0 and
 // close whatever it had open.
-static void releaseBleHeldValves()
+static void releaseHeldValves()
 {
     if (valveTableValues == 0)
     {
@@ -291,86 +320,99 @@ static void releaseBleHeldValves()
     valveTableValues = 0;
 }
 
+// REST write from any transport (BLE characteristic or Wi-Fi frame); BTstack thread only
+static void handleRestWrite(hci_con_handle_t con_handle, const uint8_t *buffer, uint16_t buffer_size)
+{
+    if (buffer_size == 0)
+    {
+        return;
+    }
+
+    // Zero-fill before parsing: clients may write fewer than BTOAS_PACKET_SIZE
+    // bytes; unset args (especially setValues) must not read stack garbage.
+    static BTOasPacket rxRestPacket;
+    memset(&rxRestPacket, 0, sizeof(rxRestPacket));
+    const uint16_t copyLen =
+        buffer_size < BTOAS_PACKET_SIZE ? buffer_size : BTOAS_PACKET_SIZE;
+    memcpy(&rxRestPacket, buffer, copyLen);
+    if (isAuthed(con_handle))
+    {
+        rxRestPacket.dump(); // authed clients only: ~18 ms of serial on this thread, so a stranger on the open AP could stall BLE with it
+        runReceivedPacket(con_handle, &rxRestPacket);
+    }
+
+    // Authed thing on connect
+    if (rxRestPacket.cmd == BTOasIdentifier::AUTHPACKET)
+    {
+        AuthPacket *ap = ((AuthPacket *)&rxRestPacket);
+        if (ap->getBleAuthResult() == AuthResult::AUTHRESULT_WAITING)
+        {
+            // AUTH REQUEST
+            bool passkeyCorrect = ap->getBlePasskey() == getblePasskey();
+            if (passkeyCorrect)
+            {
+                addAuthed(con_handle);
+            }
+            ap->setBleAuthResult(passkeyCorrect ? AuthResult::AUTHRESULT_SUCCESS : AuthResult::AUTHRESULT_FAIL);
+            sendRestToClient(ap, con_handle);
+            if (!passkeyCorrect && isWifiClient(con_handle)) // open AP: one passkey guess per connection; BLE can retry until AUTH_TIMEOUT
+            {
+                wifiKickClient(con_handle); // after the reply is queued, or the kick could beat it
+            }
+            //  memcpy(rest_characteristic_data, ap->tx(), BTOAS_PACKET_SIZE);
+            //  att_server_notify_SAFE(con_handle, rest_characteristic_value_handle, rest_characteristic_data, BTOAS_PACKET_SIZE);
+        }
+    }
+}
+
+// Valve bitset write from any transport; BTstack thread only
+static void handleValveWrite(hci_con_handle_t con_handle, const uint8_t *buffer, uint16_t buffer_size)
+{
+    if (isAuthed(con_handle))
+    {
+        // for some reason some devices send less than the 4 bytes required for this (notably, only 1 byte gets sent from the mobile app). So this little trick gets us into a 4 byte buffer safely
+        uint8_t valveControlBittsetArr[4] = {0};
+        memcpy(valveControlBittsetArr, buffer, buffer_size > 3 ? 4 : buffer_size);
+
+        unsigned int valveControlBittset = *(unsigned int *)&valveControlBittsetArr; // little_endian_read_32(buffer, 0);
+        Serial.printf("Value received for valve: %i\n", valveControlBittset);
+
+        for (int i = 0; i < SOLENOID_COUNT; i++)
+        {
+            bool prevVal = (valveTableValues >> i) & 1;
+            bool curVal = (valveControlBittset >> i) & 1;
+            if (prevVal != curVal)
+            {
+                if (curVal)
+                {
+                    Serial.print("Opening ");
+                    Serial.println(i);
+                    getManifold()->get(i)->open();
+                }
+                else
+                {
+                    Serial.print("Closing ");
+                    Serial.println(i);
+                    getManifold()->get(i)->close();
+                }
+            }
+        }
+        valveTableValues = valveControlBittset;
+    }
+}
+
 // ATT write callback
 static int att_write_callback(hci_con_handle_t con_handle, uint16_t att_handle, uint16_t transaction_mode, uint16_t offset, uint8_t *buffer, uint16_t buffer_size)
 {
     if (att_handle == rest_characteristic_value_handle)
     {
-        if (buffer_size == 0)
-        {
-            return 0;
-        }
-
-        // Zero-fill before parsing: clients may write fewer than BTOAS_PACKET_SIZE
-        // bytes; unset args (especially setValues) must not read stack garbage.
-        static BTOasPacket rxRestPacket;
-        memset(&rxRestPacket, 0, sizeof(rxRestPacket));
-        const uint16_t copyLen =
-            buffer_size < BTOAS_PACKET_SIZE ? buffer_size : BTOAS_PACKET_SIZE;
-        memcpy(&rxRestPacket, buffer, copyLen);
-        rxRestPacket.dump();
-        if (isAuthed(con_handle))
-        {
-            runReceivedPacket(con_handle, &rxRestPacket);
-        }
-
-        // Authed thing on connect
-        if (rxRestPacket.cmd == BTOasIdentifier::AUTHPACKET)
-        {
-            AuthPacket *ap = ((AuthPacket *)&rxRestPacket);
-            if (ap->getBleAuthResult() == AuthResult::AUTHRESULT_WAITING)
-            {
-                // AUTH REQUEST
-                if (ap->getBlePasskey() == getblePasskey())
-                {
-                    ap->setBleAuthResult(AuthResult::AUTHRESULT_SUCCESS);
-                    addAuthed(con_handle);
-                }
-                else
-                {
-                    ap->setBleAuthResult(AuthResult::AUTHRESULT_FAIL);
-                }
-                packetMover::sendRestPacket(ap, con_handle);
-                //  memcpy(rest_characteristic_data, ap->tx(), BTOAS_PACKET_SIZE);
-                //  att_server_notify_SAFE(con_handle, rest_characteristic_value_handle, rest_characteristic_data, BTOAS_PACKET_SIZE);
-            }
-        }
+        handleRestWrite(con_handle, buffer, buffer_size);
         return 0;
     }
 
     if (att_handle == valve_control_characteristic_value_handle)
     {
-        if (isAuthed(con_handle))
-        {
-            // for some reason some devices send less than the 4 bytes required for this (notably, only 1 byte gets sent from the mobile app). So this little trick gets us into a 4 byte buffer safely
-            uint8_t valveControlBittsetArr[4] = {0};
-            memcpy(valveControlBittsetArr, buffer, buffer_size > 3 ? 4 : buffer_size);
-
-            unsigned int valveControlBittset = *(unsigned int *)&valveControlBittsetArr; // little_endian_read_32(buffer, 0);
-            Serial.printf("Value received for valve: %i\n", valveControlBittset);
-
-            for (int i = 0; i < SOLENOID_COUNT; i++)
-            {
-                bool prevVal = (valveTableValues >> i) & 1;
-                bool curVal = (valveControlBittset >> i) & 1;
-                if (prevVal != curVal)
-                {
-                    if (curVal)
-                    {
-                        Serial.print("Opening ");
-                        Serial.println(i);
-                        getManifold()->get(i)->open();
-                    }
-                    else
-                    {
-                        Serial.print("Closing ");
-                        Serial.println(i);
-                        getManifold()->get(i)->close();
-                    }
-                }
-            }
-            valveTableValues = valveControlBittset;
-        }
+        handleValveWrite(con_handle, buffer, buffer_size);
         return 0;
     }
 
@@ -459,7 +501,7 @@ static void hci_event_handler(uint8_t packet_type, uint16_t channel, uint8_t *pa
             freeNotifySlot(disconnected);
         }
         // don't leave a valve open because the client disconnected mid-hold
-        releaseBleHeldValves();
+        releaseHeldValves();
         gap_advertisements_enable(1);
         break;
 
@@ -507,6 +549,8 @@ void generateAdvData(String name)
     }
     adv_data.insert(adv_data.end(), {17, BLUETOOTH_DATA_TYPE_COMPLETE_LIST_OF_128_BIT_SERVICE_CLASS_UUIDS, 0xf0, 0x25, 0xb6, 0x15, 0x3d, 0x3e, 0xb2, 0x9e, 0x91, 0x44, 0xb4, 0xd3, 0xc8, 0x25, 0x94, 0x67}); // 128-bit Service UUIDs (complete list)
 }
+
+static volatile bool bleSetupDone = false; // read from the Wi-Fi task
 
 void ble_setup()
 {
@@ -565,7 +609,60 @@ void ble_setup()
     Serial.print("Broadcast started, name:");
     Serial.println(getbleName().c_str());
     Serial.println("Waiting a client connection to notify...");
+    bleSetupDone = true;
 }
+
+#pragma region externally used
+
+bool isBleSetupDone()
+{
+    return bleSetupDone;
+}
+
+// Non-BLE transports (Wi-Fi) enter here from their own task; each call hops onto the BTstack thread
+void transportClientConnected(uint16_t client)
+{
+    runOnBtstackThread([client]() {
+        ClientTime ct = {};
+        ct.conn_id = client;
+        ct.connectTime = millis();
+        addConnectedClient(ct);
+    });
+}
+
+void transportReceive(uint16_t client, const BTOasPacket *packet)
+{
+    runOnBtstackThread([&]() {
+        handleRestWrite(client, (const uint8_t *)packet, BTOAS_PACKET_SIZE);
+    });
+}
+
+void transportClientGone(uint16_t client)
+{
+    runOnBtstackThread([client]() {
+        removeAuthed(client);
+        releaseHeldValves(); // same as a BLE disconnect: never leave a valve open
+    });
+}
+
+// An active gamepad link leaves the SoftAP almost no airtime (Espressif rates SoftAP + BR/EDR as unstable); sniff mode frees it between reports
+void bleSetGamepadSniff(bool on)
+{
+    runOnBtstackThread([on]() {
+        for (int i = 0; i < CONFIG_BLUEPAD32_MAX_DEVICES; i++)
+        {
+            uni_hid_device_t *d = uni_hid_device_get_instance_for_idx(i);
+            if (d == nullptr || !d->conn.connected || gap_get_connection_type(d->conn.handle) != GAP_CONNECTION_ACL)
+            {
+                continue;
+            }
+            uint8_t status = on ? gap_sniff_mode_enter(d->conn.handle, GAMEPAD_SNIFF_SLOTS, GAMEPAD_SNIFF_SLOTS, 4, 2) : gap_sniff_mode_exit(d->conn.handle);
+            Serial.printf("BP32: gamepad link %04x sniff %s, status %u\n", d->conn.handle, on ? "on" : "off", status);
+        }
+    });
+}
+
+#pragma endregion
 
 ConfigValuesPacket buildCurrentConfigValuesPacket()
 {
@@ -586,6 +683,8 @@ ConfigValuesPacket buildCurrentConfigValuesPacket()
         configFlagsBits |= (1 << ConfigFlagsBit::CONFIG_SENSORLESS_LEVELING);
     if (getebrakeConnected())
         configFlagsBits |= (1 << ConfigFlagsBit::CONFIG_EBRAKE_CONNECTED);
+    if (getwifiApEnabled())
+        configFlagsBits |= (1 << ConfigFlagsBit::CONFIG_WIFI_AP_ENABLED);
 
     AuxillaryOutputModePayload auxillaryOutputConfig;
     auxillaryOutputConfig.mode = (AuxillaryOutputMode)getauxillaryOutputMode();
@@ -630,6 +729,21 @@ static NotifySlot *notifySlotFor(hci_con_handle_t handle)
         freeSlot->handle = handle;
     }
     return freeSlot;
+}
+
+// Sends the current status_characteristic_data
+static void sendStatusToClient(hci_con_handle_t client)
+{
+    if (isWifiClient(client))
+    {
+        wifiQueueStatus(client, status_characteristic_data);
+        return;
+    }
+    NotifySlot *slot = notifySlotFor(client);
+    if (slot != nullptr)
+    {
+        slot->statusPending = true; // a client still pending from last round just gets this newer status
+    }
 }
 
 static void freeNotifySlot(hci_con_handle_t handle)
@@ -728,7 +842,7 @@ static void blePumpTick(btstack_timer_source_t *timer)
             ConfigValuesPacket cfgPkt = buildCurrentConfigValuesPacket();
             for (hci_con_handle_t handle : authedClients)
             {
-                packetMover::sendRestPacket(&cfgPkt, handle);
+                sendRestToClient(&cfgPkt, handle);
             }
         }
     }
@@ -795,11 +909,7 @@ static void blePumpTick(btstack_timer_source_t *timer)
         memcpy(status_characteristic_data, statusPacket.tx(), BTOAS_PACKET_SIZE);
         for (hci_con_handle_t handle : authedClients)
         {
-            NotifySlot *slot = notifySlotFor(handle);
-            if (slot != nullptr)
-            {
-                slot->statusPending = true; // a client still pending from last round just gets this newer status
-            }
+            sendStatusToClient(handle);
         }
     }
 
@@ -871,7 +981,7 @@ void runReceivedPacket(hci_con_handle_t con_handle, BTOasPacket *packet)
         }
         ProfileRaw p = readProfile(((PresetPacket *)packet)->getProfile());
         PresetPacket presetPacket(((PresetPacket *)packet)->getProfile(), p.pressure[WHEEL_FRONT_PASSENGER], p.pressure[WHEEL_REAR_PASSENGER], p.pressure[WHEEL_FRONT_DRIVER], p.pressure[WHEEL_REAR_DRIVER]);
-        packetMover::sendRestPacket(&presetPacket, con_handle);
+        sendRestToClient(&presetPacket, con_handle);
         presetPacket.dump();
 
         // memcpy(rest_characteristic_data, presetPacket.tx(), BTOAS_PACKET_SIZE);
@@ -903,6 +1013,7 @@ void runReceivedPacket(hci_con_handle_t con_handle, BTOasPacket *packet)
             setheightSensorMode((flags & (1 << ConfigFlagsBit::CONFIG_HEIGHT_SENSOR_MODE)) != 0);
             setsafetyMode((flags & (1 << ConfigFlagsBit::CONFIG_SAFETY_MODE)) != 0);
             setebrakeConnected((flags & (1 << ConfigFlagsBit::CONFIG_EBRAKE_CONNECTED)) != 0);
+            setwifiApEnabled((flags & (1 << ConfigFlagsBit::CONFIG_WIFI_AP_ENABLED)) != 0); // task_wifi starts/stops the AP within 250 ms
             saveAuxillaryOutputPreference(*recpkt->_auxillaryOutputConfig());
 
 
@@ -932,11 +1043,11 @@ void runReceivedPacket(hci_con_handle_t con_handle, BTOasPacket *packet)
             // if we changes values, update all the connected clients
             for (hci_con_handle_t handle : authedClients)
             {
-                packetMover::sendRestPacket(&pkt, handle);
+                sendRestToClient(&pkt, handle);
             }
         } else {
             // if we didn't change values, only send to the client that sent the packet (they are simply requesting the values)
-            packetMover::sendRestPacket(&pkt, con_handle);
+            sendRestToClient(&pkt, con_handle);
         }
         //  memcpy(rest_characteristic_data, pkt.tx(), BTOAS_PACKET_SIZE);
         //  att_server_notify_SAFE(con_handle, rest_characteristic_value_handle, rest_characteristic_data, BTOAS_PACKET_SIZE);
@@ -1028,7 +1139,7 @@ void runReceivedPacket(hci_con_handle_t con_handle, BTOasPacket *packet)
             break;
         }
 
-        packetMover::sendRestPacket(&pkt, con_handle);
+        sendRestToClient(&pkt, con_handle);
     }
     break;
     case BTOasIdentifier::RFCOMMAND:
@@ -1109,6 +1220,12 @@ void runReceivedPacket(hci_con_handle_t con_handle, BTOasPacket *packet)
         }
         break;
     }
+    case BTOasIdentifier::WIFIVALVECONTROL:
+        if (isWifiClient(con_handle)) // BLE clients must use the VALVECONTROL characteristic
+        {
+            handleValveWrite(con_handle, packet->args, sizeof(uint32_t));
+        }
+        break;
     }
 }
 

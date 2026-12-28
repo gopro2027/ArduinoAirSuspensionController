@@ -3,6 +3,7 @@
 #include "manifoldSaveData.h"
 #include "aiPressureUtil.h"
 #include "components/motion_detect.h"
+#include "wifi/wifi_server.h"
 
 bool bp32ServiceStarted = false;
 
@@ -197,6 +198,15 @@ void setup_tasks()
             1000,
             NULL);
     }
+
+    // Wi-Fi AP + TCP transport Task (idles until the Wi-Fi AP config flag is on)
+    xTaskCreate(
+        task_wifi,
+        "WiFi AP",
+        512 * 12, // WiFi.softAP init runs on this stack; right-size via the headroom print in task_wifi
+        NULL,
+        5, // below the IDF Wi-Fi (23) and lwIP (18) tasks it depends on
+        NULL);
 
     //  Train AI Task
     xTaskCreate(
