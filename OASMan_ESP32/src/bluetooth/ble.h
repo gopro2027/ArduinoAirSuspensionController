@@ -42,7 +42,7 @@
 
 void ble_setup();
 int getBLEConnectedClientCount(); // authed clients on every transport (BLE + Wi-Fi)
-extern volatile bool bleSetupDone;
+bool isBleSetupDone();
 
 // Entry points for non-BLE transports; they block the caller until the BTstack thread has run them
 void transportClientConnected(uint16_t client);

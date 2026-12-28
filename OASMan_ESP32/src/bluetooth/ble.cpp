@@ -550,6 +550,8 @@ void generateAdvData(String name)
     adv_data.insert(adv_data.end(), {17, BLUETOOTH_DATA_TYPE_COMPLETE_LIST_OF_128_BIT_SERVICE_CLASS_UUIDS, 0xf0, 0x25, 0xb6, 0x15, 0x3d, 0x3e, 0xb2, 0x9e, 0x91, 0x44, 0xb4, 0xd3, 0xc8, 0x25, 0x94, 0x67}); // 128-bit Service UUIDs (complete list)
 }
 
+static volatile bool bleSetupDone = false; // read from the Wi-Fi task
+
 void ble_setup()
 {
     // raise BLE TX power from the +3 dBm default to +9 dBm max; BTstack is already up here so the STATE event is missed
@@ -610,9 +612,12 @@ void ble_setup()
     bleSetupDone = true;
 }
 
-volatile bool bleSetupDone = false;
-
 #pragma region externally used
+
+bool isBleSetupDone()
+{
+    return bleSetupDone;
+}
 
 // Non-BLE transports (Wi-Fi) enter here from their own task; each call hops onto the BTstack thread
 void transportClientConnected(uint16_t client)

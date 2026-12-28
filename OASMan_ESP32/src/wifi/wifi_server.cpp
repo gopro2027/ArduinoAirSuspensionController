@@ -482,7 +482,7 @@ static void stopAp()
 
 void task_wifi(void *parameters)
 {
-    while (!bleSetupDone)
+    while (!isBleSetupDone())
     {
         delay(100); // transportClient* hop onto the BTstack thread, so BLE must be up first
     }
