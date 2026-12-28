@@ -1,0 +1,27 @@
+partdown 3
+part "Display board (stand-in)" {
+  bought
+  mass 30 g
+  color "#15171c"
+  // rough: outlines measured from the maker's 3D model, small parts left out; mass is a guess
+  sketch glass_plan on xy { outline = circle(d: 48.96 mm) }
+  glass = extrude(glass_plan, 1.1 mm, down: true)
+  sketch stack_plan on xy(-1 mm) { outline = circle(d: 46 mm) }
+  stack = extrude(stack_plan, 6.65 mm, down: true)
+  sketch standoff_plan on xy(-7 mm) { dots = repeat(circle(d: 3.5 mm), at: [[13.75 mm, -14.7 mm], [-13.75 mm, -14.7 mm], [0, 20.5 mm]]) }
+  standoffs = extrude(standoff_plan, 4.15 mm, down: true)
+  sketch socket_plan on xy(-7 mm) {
+    header = rect(20.86 mm, 2.4 mm, center: [0, -18.68 mm])
+    socket_a = rect(7.65 mm, 4.2 mm, center: [6.5 mm, 18.02 mm])
+    socket_b = rect(7.65 mm, 4.2 mm, center: [-6.8 mm, 18.02 mm])
+  }
+  sockets = extrude(socket_plan, 6.45 mm, down: true)
+  sketch usb_plan on xy(-6.74 mm) { usb = rect(7.5 mm, 9.58 mm, center: [-20.05 mm, 0]) }
+  usb = extrude(usb_plan, 4.16 mm, down: true)
+  sketch mouth_plan on yz(-17 mm) { mouth = rect(9 mm, 3.2 mm, center: [0, -8.82 mm], corner: 1.5 mm) }
+  mouth = cut(mouth_plan, depth: 8 mm)
+  sketch bore_plan on xy(-6.15 mm) { dots = repeat(circle(d: 1.6 mm), at: [[13.75 mm, -14.7 mm], [-13.75 mm, -14.7 mm], [0, 20.5 mm]]) }
+  bores = cut(bore_plan, depth: 6 mm)
+  color glass.top "#0b0b0d"
+  frame face = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

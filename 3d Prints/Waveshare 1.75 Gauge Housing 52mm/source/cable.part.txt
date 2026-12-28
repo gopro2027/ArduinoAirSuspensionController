@@ -1,0 +1,24 @@
+partdown 3
+part "Flat USB-C cable (stand-in)" {
+  bought
+  mass 6 g
+  color "#c9ccd1"
+  // rough: sizes are scaled from photos, so check them with the seller
+  param plate_t = 3 mm in 1..6 mm "Backplate thickness"
+  param end_w = 15 mm in 10..20 mm "Female end width"
+  param end_t = 8 mm in 5..12 mm "Female end thickness"
+  sketch shell_plan on yz(-23.8 mm) { shell = rect(8.3 mm, 2.5 mm, center: [0, -8.82 mm], corner: 1.2 mm) }
+  shell = extrude(shell_plan, 6.2 mm)
+  sketch plate_plan on yz(-23.8 mm) { plate = slot(from: [-2.95 mm, -8.82 mm], to: [2.95 mm, -8.82 mm], width: 7.7 mm) }
+  plate = extrude(plate_plan, plate_t, down: true)
+  // Ribbon turns inward behind the board and runs out the back
+  let rx = -23.8 mm - plate_t / 2
+  let run = rx + 5 mm
+  sketch ribbon_side on xz {
+    ribbon = stroke([[rx, -12 mm], [rx, -13 mm], [rx + 0.6 mm, -14.4 mm], [rx + 2 mm, -16.4 mm], [rx + 3.6 mm, -18.4 mm], [rx + 4.6 mm, -20.5 mm], [run, -23 mm], [run, -62 mm]], width: 0.4 mm)
+  }
+  ribbon = extrude(ribbon_side, 5.5 mm, both: true)
+  sketch socket_plan on xy(-60 mm) { socket = rect(end_t, end_w, center: [run, 0], corner: 2 mm) }
+  socket = extrude(socket_plan, 26 mm, down: true)
+  frame face = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

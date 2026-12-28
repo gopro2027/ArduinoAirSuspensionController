@@ -1,0 +1,22 @@
+partdown 3
+assembly "52 mm gauge housing" {
+  use housing = part("housing.part")
+  use board = part("board.part")
+  use screw = part("screw.part", copies: 3)
+  use cable = part("cable.part")
+  use test_ring = part("test_ring.part")
+  frame gauge_place = place(origin: [0, 0, 28 mm], z: [0, -1, 0], x: [-1, 0, 0])
+  frame ring_place = place(origin: [-72 mm, 0, 28 mm], z: [0, -1, 0], x: [0, 0, 1])
+  joint stand = fixed(gauge_place, housing.centre, same_way: true)
+  joint ring_stand = fixed(ring_place, test_ring.centre, same_way: true)
+  // The screen slides in from the front, and the screws come from behind
+  joint screen_out = prismatic(housing.board_seat, board.face, same_way: true, limit: 0..45 mm, at: 0 mm)
+  // Bought USB-C cable, plugged in from the side
+  joint cable_joint = fixed(housing.board_seat, cable.face, same_way: true)
+  joint screws_out = prismatic(housing.screw_a, screw[0].under_head, same_way: true, limit: 0..35 mm, at: 0 mm)
+  joint screw_b = prismatic(housing.screw_b, screw[1].under_head, same_way: true, follows: screws_out, ratio: 1)
+  joint screw_c = prismatic(housing.screw_c, screw[2].under_head, same_way: true, follows: screws_out, ratio: 1)
+  fit threads = threaded(screw, board)
+  pose apart = [screen_out: 45 mm, screws_out: 35 mm]
+  check no_collisions(sweep: [])
+}
