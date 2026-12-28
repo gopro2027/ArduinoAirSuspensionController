@@ -62,6 +62,7 @@ class BTOasIdentifier {
   static const int RFCOMMAND = 37;
   static const int AUXILLARYOUTPUTCONTROL = 38;
   static const int CALIBRATEHEIGHTSENSORS = 39;
+  // 40 is WIFIVALVECONTROL, Wi-Fi only; over BLE use the VALVECONTROL characteristic
 }
 
 /// Which per-wheel height calibration point CALIBRATEHEIGHTSENSORS captures.
@@ -117,6 +118,7 @@ class ConfigFlagsBit {
   static const int CONFIG_AI_STATUS_ENABLED = 5; // retired: reserved on the wire, no longer used by app/manifold. Do not reuse.
   static const int CONFIG_SENSORLESS_LEVELING = 6;
   static const int CONFIG_EBRAKE_CONNECTED = 7;
+  static const int CONFIG_WIFI_AP_ENABLED = 8;
 }
 
 class BLEByte {
@@ -294,6 +296,8 @@ class BLEManager extends ChangeNotifier {
   bool safetyMode = true;
   /// Mirrors ConfigFlagsBit::CONFIG_EBRAKE_CONNECTED.
   bool ebrakeConnected = false;
+  /// Mirrors ConfigFlagsBit::CONFIG_WIFI_AP_ENABLED (manifold Wi-Fi AP for the PSP client).
+  bool wifiApEnabled = false;
   /// Mirrors ConfigFlagsBit::CONFIG_HEIGHT_SENSOR_MODE (preserved on save).
   bool heightSensorMode = false;
   String bleBroadcastName = '';
@@ -1102,6 +1106,9 @@ class BLEManager extends ChangeNotifier {
           ebrakeConnected = (configFlagsBits &
                   (1 << ConfigFlagsBit.CONFIG_EBRAKE_CONNECTED)) !=
               0;
+          wifiApEnabled = (configFlagsBits &
+                  (1 << ConfigFlagsBit.CONFIG_WIFI_AP_ENABLED)) !=
+              0;
           heightSensorMode = (configFlagsBits &
                   (1 << ConfigFlagsBit.CONFIG_HEIGHT_SENSOR_MODE)) !=
               0;
@@ -1313,6 +1320,9 @@ class BLEManager extends ChangeNotifier {
     if (safetyMode) bits |= (1 << ConfigFlagsBit.CONFIG_SAFETY_MODE);
     if (ebrakeConnected) {
       bits |= (1 << ConfigFlagsBit.CONFIG_EBRAKE_CONNECTED);
+    }
+    if (wifiApEnabled) {
+      bits |= (1 << ConfigFlagsBit.CONFIG_WIFI_AP_ENABLED);
     }
     if (heightSensorMode) {
       bits |= (1 << ConfigFlagsBit.CONFIG_HEIGHT_SENSOR_MODE);

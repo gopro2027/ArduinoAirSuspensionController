@@ -11,7 +11,7 @@
 
 enum BTOasIdentifier
 {
-    IDLE = 0,
+    IDLE = 0, // no-op; Wi-Fi clients send it as their heartbeat
     STATUSREPORT = 1,
     AIRSM = 4,
     AIRUPQUICK = 7,
@@ -35,7 +35,8 @@ enum BTOasIdentifier
     UPDATESTATUSREQUEST = 36,
     RFCOMMAND = 37,
     AUXILLARYOUTPUTCONTROL = 38,
-    CALIBRATEHEIGHTSENSORS = 39
+    CALIBRATEHEIGHTSENSORS = 39,
+    WIFIVALVECONTROL = 40 // Wi-Fi only, args32[0] = valve bitset. Never use over BLE (ignored there): BLE clients write the VALVECONTROL characteristic instead
 };
 
 enum StatusPacketBittset
@@ -62,8 +63,12 @@ enum ConfigFlagsBit
     CONFIG_SAFETY_MODE = 4,
     CONFIG_AI_STATUS_ENABLED = 5, // retired: manifold/controller no longer use it; bit reserved (mobile app may still read it). Do not reuse.
     CONFIG_SENSORLESS_LEVELING = 6,
-    CONFIG_EBRAKE_CONNECTED = 7 // off = ebrake wire not plugged in, manifold ignores the ebrake input
+    CONFIG_EBRAKE_CONNECTED = 7, // off = ebrake wire not plugged in, manifold ignores the ebrake input
+    CONFIG_WIFI_AP_ENABLED = 8   // manifold runs the open Wi-Fi AP + TCP server (PSP client); off by default
 };
+
+// Wi-Fi transport: a TCP stream of whole BTOasPackets told apart by cmd, mirrored in PSP_Firmware/src/core/oas_protocol.h
+#define OAS_WIFI_TCP_PORT 7272
 
 enum AuthResult
 {
