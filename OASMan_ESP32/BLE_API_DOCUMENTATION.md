@@ -635,6 +635,17 @@ RfCommandPacket packet(RF_COMMAND_BUTTON_ASSIGN, RF_BUTTON_A, 2); // Assign butt
 
 ---
 
+#### WIFIVALVECONTROL
+
+**Command ID**: `40`  
+**Purpose**: Manual valve control over the [Wi-Fi transport](#wi-fi-transport-psp-client) only. **Do not use it over BLE**, where it is ignored: write the bitset to the Valve Control characteristic instead (see [Direct Valve Control](#direct-valve-control)).
+
+**Structure**:
+
+- `args32()[0]`: `uint32_t` - Valve bitset, same bits as the Valve Control characteristic
+
+---
+
 ### Server-to-Client Packets (Responses/Updates)
 
 #### STATUSREPORT (Status Packet)
@@ -1050,7 +1061,10 @@ enum BTOasIdentifier {
     BP32PKT = 30,
     BROADCASTNAME = 35,
     UPDATESTATUSREQUEST = 36,
-    RFCOMMAND = 37
+    RFCOMMAND = 37,
+    AUXILLARYOUTPUTCONTROL = 38,
+    CALIBRATEHEIGHTSENSORS = 39,
+    WIFIVALVECONTROL = 40 // Wi-Fi only; BLE clients use the Valve Control characteristic
 };
 
 enum StatusPacketBittset {
@@ -1096,17 +1110,17 @@ Writing a client for it? [WIFI_API_DOCUMENTATION.md](WIFI_API_DOCUMENTATION.md) 
 - **Abuse limits:** anyone in range can join, so Wi-Fi can never starve BLE. A client that stops reading gets no new frames once ~3 TCP buffers are queued for it, dropped clients are reset (RST) instead of lingering, and if free heap stays under `WIFI_HEAP_FLOOR` (12 KB) for 0.5 s every Wi-Fi client and station is dropped.
 - **Gamepads:** while the AP is on, Bluepad32 gamepads are put in Bluetooth sniff mode (11.25 ms). An active Classic link otherwise leaves the AP so little airtime that pings lose 50-80%. Gamepads still work normally (the manifold reads them every 100 ms) but reconnect about a second slower.
 - **Server:** TCP port `OAS_WIFI_TCP_PORT` (7272), at most `WIFI_MAX_CLIENTS` (2) clients.
-- **Framing:** every frame in both directions is exactly `OAS_WIFI_FRAME_SIZE` (105) bytes: one `OasWifiChannel` byte followed by a 104-byte `BTOasPacket`.
+- **Framing:** the TCP stream is whole 104-byte `BTOasPacket`s, back to back, in both directions. There are no characteristics, so `cmd` says what each packet is:
 
-| Channel | Value | Direction | Payload |
-|---|---|---|---|
-| `OAS_WIFI_CHANNEL_REST` | 0 | both | `BTOasPacket`, same as the REST characteristic |
-| `OAS_WIFI_CHANNEL_STATUS` | 1 | manifold -> client | `StatusPacket`, every 250 ms once authed |
-| `OAS_WIFI_CHANNEL_VALVECONTROL` | 2 | client -> manifold | first 4 bytes = little-endian valve bitset, rest zero |
-| `OAS_WIFI_CHANNEL_PING` | 3 | client -> manifold | zeros; heartbeat only |
+| `cmd` | Direction | Stands in for |
+|---|---|---|
+| `STATUSREPORT` (1) | manifold -> client | STATUS characteristic, every 250 ms once authed |
+| `WIFIVALVECONTROL` (40) | client -> manifold | VALVECONTROL characteristic; `args32()[0]` = valve bitset. Wi-Fi only |
+| `IDLE` (0) | client -> manifold | heartbeat, consumed by the transport |
+| any other | both | REST characteristic |
 
-- **Auth:** send an `AuthPacket` (`AUTHRESULT_WAITING`) on REST within 5 s of connecting, or the manifold closes the socket. After an `AUTHRESULT_FAIL` reply the manifold closes the socket too, so each TCP connection gets one passkey guess.
-- **Heartbeat:** send PING (or any frame) at least every 1 s, and at least every 250 ms while the last VALVECONTROL frame you sent was non-zero. After 3 s with no complete frame (1 s while holding a valve) the manifold drops the client and closes every valve, exactly like a BLE disconnect. PING is consumed by the transport and does not reset the system-shutoff keep-alive timer.
+- **Auth:** send an `AuthPacket` (`AUTHRESULT_WAITING`) within 5 s of connecting, or the manifold closes the socket. After an `AUTHRESULT_FAIL` reply the manifold closes the socket too, so each TCP connection gets one passkey guess.
+- **Heartbeat:** send `IDLE` (or any packet) at least every 1 s, and at least every 250 ms while the last `WIFIVALVECONTROL` you sent was non-zero. After 3 s with no complete packet (1 s while holding a valve) the manifold drops the client and closes every valve, exactly like a BLE disconnect. `IDLE` over Wi-Fi does not reset the system-shutoff keep-alive timer.
 - **Start-up:** the AP starts once BLE is up. After a crash or watchdog reset it is not auto-started; toggle the setting off and on to start it.
 - **Internals:** Wi-Fi clients get ids `0xF000 + slot` (above every BLE connection handle) and share `authedClients` and `runReceivedPacket()` with BLE, so commands, replies and config broadcasts behave identically. Code: `OASMan_ESP32/src/wifi/wifi_server.cpp`.
 

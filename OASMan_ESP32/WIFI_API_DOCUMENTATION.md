@@ -4,7 +4,7 @@ This guide is for anyone (person or AI agent) writing a new client for an OAS-Ma
 
 > Written with AI help from the firmware source. If anything here disagrees with the code, the code wins: `ESP32_SHARED_LIBS/src/BTOas.h` (packets), `OASMan_ESP32/src/wifi/wifi_server.cpp` (Wi-Fi transport), `OASMan_ESP32/src/bluetooth/ble.cpp` (`handleRestWrite`, `handleValveWrite`, `runReceivedPacket`).
 
-**This controls the suspension of a real, possibly moving, occupied vehicle.** Read [Manual valve control](#8-manual-valve-control-channel-2) and [Client checklist](#12-client-checklist) before you send anything that moves air.
+**This controls the suspension of a real, possibly moving, occupied vehicle.** Read [Manual valve control](#8-manual-valve-control) and [Client checklist](#12-client-checklist) before you send anything that moves air.
 
 ---
 
@@ -19,14 +19,14 @@ This guide is for anyone (person or AI agent) writing a new client for an OAS-Ma
 | Wi-Fi stations | at most 2 at once |
 | TCP port | `7272` |
 | TCP clients | at most 2 at once; a 3rd connection is reset immediately |
-| Frame | exactly 105 bytes in both directions: 1 channel byte + 104-byte packet |
+| Data unit | one 104-byte `BTOasPacket`, in both directions, with nothing around it |
 | Byte order | little-endian everywhere |
 | Authentication | `AuthPacket` with the manifold's 6-digit passkey within 5 s of connecting; one try per connection |
-| Heartbeat | send a frame at least every 1 s, and every 250 ms while holding a valve |
-| Server drops you after | 3 s without a complete frame, or 1 s while holding a valve |
+| Heartbeat | send a packet at least every 1 s, and every 250 ms while holding a valve |
+| Server drops you after | 3 s without a complete packet, or 1 s while holding a valve |
 | Live status | pushed every 250 ms once authenticated |
 
-The Wi-Fi API carries exactly the same packets as the manifold's Bluetooth LE API (`BLE_API_DOCUMENTATION.md`). Only the transport differs.
+The Wi-Fi API carries exactly the same packets as the manifold's Bluetooth LE API (`BLE_API_DOCUMENTATION.md`). Only the transport differs, plus one command: manual valve control has its own `cmd` here because TCP has no separate characteristic for it ([section 8](#8-manual-valve-control)).
 
 ---
 
@@ -56,7 +56,7 @@ Your client needs two things from the user: the **SSID** (the manifold's name) a
 
 1. Join the open network named after the manifold and get an address by DHCP.
 2. Open a TCP connection to `192.168.4.1:7272`. Use a connect timeout of about 3 s.
-3. Turn on `TCP_NODELAY` so small frames go out immediately.
+3. Turn on `TCP_NODELAY` so packets go out immediately.
 4. Send the `AuthPacket` straight away (see [section 5](#5-session-lifecycle)).
 
 Network notes:
@@ -67,19 +67,16 @@ Network notes:
 
 ---
 
-## 4. Framing
+## 4. Packet format
 
-Every frame, in both directions, is exactly **105 bytes**:
+The TCP stream is a sequence of `BTOasPacket`s, back to back, in both directions. Each one is exactly **104 bytes**:
 
-| Frame offset | Size | Field | Notes |
+| Packet offset | Size | Field | Notes |
 |---|---|---|---|
-| 0 | 1 | `channel` | see channel table below |
-| 1 | 2 | `cmd` | `uint16` command id (`BTOasIdentifier`) |
-| 3 | 1 | `sender` | unused, send 0 |
-| 4 | 1 | `recipient` | unused, send 0 |
-| 5 | 100 | `args` | command arguments, zero-padded |
-
-Bytes 1-104 are one `BTOasPacket`:
+| 0 | 2 | `cmd` | `uint16` command id (`BTOasIdentifier`); says what the packet is |
+| 2 | 1 | `sender` | unused, send 0 |
+| 3 | 1 | `recipient` | unused, send 0 |
+| 4 | 100 | `args` | command arguments, zero-padded |
 
 ```c
 struct BTOasPacket {      // 104 bytes, little-endian, no padding
@@ -90,27 +87,28 @@ struct BTOasPacket {      // 104 bytes, little-endian, no padding
 };
 ```
 
-**Args offset N is frame offset 5 + N.** The firmware reads `args` three ways, and this guide uses the same names:
+**Args offset N is packet offset 4 + N.** The firmware reads `args` three ways, and this guide uses the same names:
 
 - `args8[i]` = byte `i`
 - `args16[i]` = `uint16` at bytes `2i`..`2i+1`
 - `args32[i]` = `uint32` at bytes `4i`..`4i+3`
 
-### Channels
+### Telling packets apart
 
-| Channel | Value | Direction | Payload (frame bytes 1-104) |
-|---|---|---|---|
-| REST | 0 | both | a `BTOasPacket`: commands, and replies to them |
-| STATUS | 1 | manifold to client | a status packet (`cmd` 1), every 250 ms |
-| VALVECONTROL | 2 | client to manifold | **bytes 1-4 = `uint32` valve bitset**, bytes 5-104 zero. There is no `cmd` field on this channel |
-| PING | 3 | client to manifold | all zeros. Heartbeat only; the manifold never replies |
+`cmd` is the only thing that says what a packet is:
+
+| `cmd` | Direction | Meaning |
+|---|---|---|
+| 0 (`IDLE`) | client to manifold | heartbeat ("ping"): 104 zero bytes. The manifold never replies |
+| 1 (`STATUSREPORT`) | manifold to client | live status, every 250 ms ([section 6](#6-live-status-cmd-1)) |
+| 40 (`WIFIVALVECONTROL`) | client to manifold | manual valve control, **Wi-Fi only** ([section 8](#8-manual-valve-control)) |
+| anything else | both | commands, and the replies to them ([section 7](#7-commands)) |
 
 ### Rules
 
-- Always send whole 105-byte frames with unused bytes zeroed.
-- TCP is a byte stream. One `recv()` can return part of a frame or several frames. Append to a buffer and cut it every 105 bytes.
-- There is no sync marker. If your framing ever slips (for example after a partial write), close the socket and reconnect.
-- A complete frame on an unknown channel resets the heartbeat timer but is otherwise ignored. Only send channels 0-3.
+- Always send whole 104-byte packets with unused bytes zeroed.
+- TCP is a byte stream. One `recv()` can return part of a packet or several packets. Append to a buffer and cut it every 104 bytes.
+- There is no sync marker. If you ever lose the packet boundary (for example after a partial write), close the socket and reconnect.
 - Unknown `cmd` values are ignored without a reply.
 
 ---
@@ -125,21 +123,21 @@ DISCONNECTED -> JOIN WI-FI -> TCP CONNECT -> AUTHENTICATING -> READY
 
 ### Authenticate (`AUTHPACKET`, cmd 22)
 
-Request on channel 0, within 5 s of connecting:
+Send within 5 s of connecting:
 
 | Args offset | Type | Value |
 |---|---|---|
 | 0 | `uint32` | passkey, e.g. `202777` |
 | 4 | `uint32` | `0` (`AUTHRESULT_WAITING`) |
 
-Example frame for passkey 202777 (`0x00031819`):
+Example packet for passkey 202777 (`0x00031819`):
 
 ```
-00  16 00  00  00  19 18 03 00  00 00 00 00  ...92 zero bytes
-ch  cmd=22 snd rcp passkey      WAITING
+16 00  00  00  19 18 03 00  00 00 00 00  ...92 zero bytes
+cmd=22 snd rcp passkey      WAITING
 ```
 
-The reply comes back on channel 0 with `cmd` 22. It echoes the passkey, and `args32[1]` (frame offset 9) holds the result:
+The reply also has `cmd` 22. It echoes the passkey, and `args32[1]` (packet offset 8) holds the result:
 
 | Value | Name | Meaning |
 |---|---|---|
@@ -148,7 +146,7 @@ The reply comes back on channel 0 with `cmd` 22. It echoes the passkey, and `arg
 
 Rules:
 
-- Wait for `SUCCESS` before sending anything else. Commands and valve frames from an unauthenticated connection are ignored.
+- Wait for `SUCCESS` before sending anything else. Commands and valve packets from an unauthenticated connection are ignored.
 - On `FAIL`, don't retry automatically with the same passkey. Ask the user for it again.
 - If no reply arrives within about 4 s, close and reconnect. A connection that hasn't authenticated after 5 s is reset by the manifold.
 - Send the `AuthPacket` **once** per connection. Sending it again with a wrong passkey gets an authenticated connection kicked.
@@ -156,36 +154,36 @@ Rules:
 
 ### Heartbeat
 
-- Send a frame at least every **1 s**. A PING frame (`03` followed by 104 zero bytes) is enough; any complete frame counts.
-- While the last VALVECONTROL frame you sent was non-zero, send one at least every **250 ms**.
-- The manifold drops a connection after **3 s** without a complete frame, or **1 s** while it is holding a valve. Dropping closes every valve opened through the bitset.
+- Send a packet at least every **1 s**. A ping (`IDLE`, 104 zero bytes) is enough; any complete packet counts.
+- While the last `WIFIVALVECONTROL` packet you sent was non-zero, send one at least every **250 ms**.
+- The manifold drops a connection after **3 s** without a complete packet, or **1 s** while it is holding a valve. Dropping closes every valve opened through the bitset.
 - Status is only pushed to a connection that has sent something in the last 1.5 s. If you stop pinging, status stops too.
-- PING and VALVECONTROL frames do **not** count as user activity. Every REST command from an authenticated connection does: it resets the manifold's system-shutoff timer, the same as pressing a button on the controller. Don't send REST commands on a timer. Use PING for the heartbeat.
+- `IDLE` and `WIFIVALVECONTROL` do **not** count as user activity. Every other command from an authenticated connection does: it resets the manifold's system-shutoff timer, the same as pressing a button on the controller. Don't send other commands on a timer. Use `IDLE` for the heartbeat.
 
 ### Detecting a lost link
 
-- Treat the link as lost when the socket closes, or when no STATUS frame has arrived for about **2 s** (the PSP app uses 2 s; BLE clients use 5 s).
+- Treat the link as lost when the socket closes, or when no status packet has arrived for about **2 s** (the PSP app uses 2 s; BLE clients use 5 s).
 - On loss: forget any valve state, show the user, and reconnect.
 - Only 2 TCP slots exist, and an old connection keeps its slot until the manifold's 3 s silence timeout. A reconnect right after a Wi-Fi blip can therefore be reset. Retry after 1-3 s.
 - If the manifold reboots, the AP disappears and comes back once the manifold has finished booting (when the setting is on). Rejoin the network before reconnecting.
 
 ---
 
-## 6. Live status (channel 1)
+## 6. Live status (cmd 1)
 
 Pushed every 250 ms to every authenticated connection, newest wins (a client that falls behind gets the latest one, not a backlog). `cmd` is 1 (`STATUSREPORT`).
 
-| Args offset | Frame offset | Type | Field |
+| Args offset | Packet offset | Type | Field |
 |---|---|---|---|
-| 0 | 5 | `uint16` | front passenger (FP) |
-| 2 | 7 | `uint16` | rear passenger (RP) |
-| 4 | 9 | `uint16` | front driver (FD) |
-| 6 | 11 | `uint16` | rear driver (RD) |
-| 8 | 13 | `uint16` | tank pressure, PSI |
-| 10 | 15 | `uint8` | AI learning progress, 0-100 % |
-| 11 | 16 | `uint8` | reserved, always 0 |
-| 12 | 17 | `uint32` | status flags (table below) |
-| 16 | 21 | `uint16` | manifold supply voltage in mV; 0 = no reading |
+| 0 | 4 | `uint16` | front passenger (FP) |
+| 2 | 6 | `uint16` | rear passenger (RP) |
+| 4 | 8 | `uint16` | front driver (FD) |
+| 6 | 10 | `uint16` | rear driver (RD) |
+| 8 | 12 | `uint16` | tank pressure, PSI |
+| 10 | 14 | `uint8` | AI learning progress, 0-100 % |
+| 11 | 15 | `uint8` | reserved, always 0 |
+| 12 | 16 | `uint32` | status flags (table below) |
+| 16 | 20 | `uint16` | manifold supply voltage in mV; 0 = no reading |
 
 Corner values are whole PSI. When the manifold is in height-sensor mode (config flag bit 3), the four corner values are height readings (roughly 0-100) instead; the tank stays in PSI. Corner order is always **FP, RP, FD, RD**.
 
@@ -209,20 +207,20 @@ Ignore bits you don't know. New firmware may add more.
 ### Example
 
 ```
-01  01 00  00 00  50 00 52 00 4F 00 51 00 96 00  64  00  84 01 00 00  38 31  ...82 zero bytes
-ch  cmd=1  s  r   FP=80 RP=82 FD=79 RD=81 T=150  AI  rs  flags=0x184  12600 mV
+01 00  00 00  50 00 52 00 4F 00 51 00 96 00  64  00  84 01 00 00  38 31  ...82 zero bytes
+cmd=1  s  r   FP=80 RP=82 FD=79 RD=81 T=150  AI  rs  flags=0x184  12600 mV
 ```
 
 Flags `0x184` = bits 2, 7, 8: accessory on, stable, parked.
 
 ---
 
-## 7. Commands (channel 0)
+## 7. Commands
 
 General rules:
 
 - Fill `cmd` and the args listed; leave everything else zero.
-- Only some commands reply. Replies arrive on channel 0 in between STATUS frames. There are no request ids: match a reply by its `cmd` (and the profile index for presets).
+- Only some commands reply. Replies arrive in between status packets. There are no request ids: match a reply by its `cmd` (and the profile index for presets).
 - A `GETCONFIGVALUES` packet can arrive **unprompted** at any time: when any client changes a setting, or when the manifold changes one itself. Always handle it.
 - Each connection has a reply queue of 10. Keep fewer than 10 requests waiting for replies, or later replies are dropped.
 - **Profiles** (presets) are indices **0-4**. The controller shows them as presets 1-5. Commands with any other index are ignored without a reply. Older firmware didn't check, so never send one.
@@ -242,7 +240,7 @@ Reply, `cmd` 18:
 | 0, 2, 4, 6 | `uint16` | FP, RP, FD, RD targets (same units as status corners) |
 | 8 | `uint16` | profile index |
 
-Example request for profile 2: `00 12 00 00 00` + 8 zero bytes + `02 00` + 90 zero bytes.
+Example request for profile 2: `12 00 00 00` + 8 zero bytes + `02 00` + 90 zero bytes.
 
 ### `AIRUPQUICK` (cmd 7): go to a preset
 
@@ -282,7 +280,7 @@ Most remote apps don't need these. The ones marked ⚠ are disruptive: hide them
 
 | cmd | Name | Args | Effect |
 |---|---|---|---|
-| 0 | `IDLE` | none | no-op (still counts as user activity) |
+| 0 | `IDLE` | none | heartbeat; does nothing else |
 | 8 | `BASEPROFILE` | `args32[0]` profile index | sets the base profile |
 | 12 | ⚠ `REBOOT` | none | reboots the manifold; you lose the connection |
 | 13 | `CALIBRATE` | none | unfinished, does nothing |
@@ -295,12 +293,17 @@ Most remote apps don't need these. The ones marked ⚠ are disruptive: hide them
 | 37 | `RFCOMMAND` | `args32[0]` type, `args32[1]`, `args32[2]` (see BLE doc) | RF remote learning and button assignment |
 | 38 | `AUXILLARYOUTPUTCONTROL` | `args32[0]` 1 = on, 0 = off | switches the auxiliary output |
 | 39 | ⚠ `CALIBRATEHEIGHTSENSORS` | `args32[0]` 0 = min, 1 = max, 2 = min ride height | stores a height-sensor calibration point for all four corners |
+| 40 | `WIFIVALVECONTROL` | `args32[0]` valve bitset | opens and closes valves directly; read [section 8](#8-manual-valve-control) first |
 
 Any `cmd` not listed is ignored.
 
 ---
 
-## 8. Manual valve control (channel 2)
+## 8. Manual valve control
+
+Use `WIFIVALVECONTROL` (cmd 40).
+
+> **Wi-Fi only.** This command exists because TCP has no equivalent of BLE's VALVECONTROL characteristic. The manifold ignores it over BLE. BLE clients must write the bitset to the VALVECONTROL characteristic instead (`BLE_API_DOCUMENTATION.md`).
 
 The manifold has 8 solenoid valves, two per corner. Each bit of a 32-bit bitset is one valve; only bits 0-7 are used.
 
@@ -313,23 +316,27 @@ The manifold has 8 solenoid valves, two per corner. Each bit of a 32-bit bitset 
 
 With corners numbered FP=0, RP=1, FD=2, RD=3: fill bit = `2 * corner`, dump bit = `2 * corner + 1`.
 
-Frame: channel `02`, then the bitset as a little-endian `uint32` in frame bytes 1-4, then 100 zero bytes. For example "FP fill open" is `02 01 00 00 00` + 100 zeros, and "all closed" is `02` + 104 zeros. No reply.
+| Args offset | Type | Value |
+|---|---|---|
+| 0 | `uint32` | valve bitset |
+
+No reply. For example "FP fill open" is `28 00 00 00 01 00 00 00` + 96 zero bytes, and "all closed" is `28 00 00 00` + 100 zero bytes (`0x28` = 40).
 
 ### How the manifold applies it
 
-- The bitset is a **level, not an edge**: bit set = valve open, bit clear = valve closed. The manifold opens and closes valves to match the newest frame.
-- There is **one bitset shared by every client** (BLE and Wi-Fi). The last frame from any client sets all 8 valves, so your `0` also closes valves another client opened.
+- The bitset is a **level, not an edge**: bit set = valve open, bit clear = valve closed. The manifold opens and closes valves to match the newest packet.
+- There is **one bitset shared by every client** (BLE and Wi-Fi). The last write from any client sets all 8 valves, so your `0` also closes valves another client opened.
 - When **any** client disconnects or is dropped, every valve opened through the bitset closes.
 - Manual valves are **raw**. The manifold does not stop a fill at `bagMaxPressure` and does not check the tank. Only presets (`AIRUPQUICK`) are limited.
 
 ### Rules for clients
 
 1. **Hold-to-move only.** Open a valve only while the user is physically holding a control. Never latch one open, never open one on a timer, and never open one from a script without a person watching.
-2. Send the closing frame (`0`) on button release, when the screen changes, when the app goes to the background or exits, and before closing the socket. Use the equivalent of `try/finally`.
-3. While anything is open, send a frame at least every 250 ms (PING is fine). If you go quiet for 1 s the manifold drops you and closes everything. That is the safety net, not the plan.
+2. Send the closing packet (bitset `0`) on button release, when the screen changes, when the app goes to the background or exits, and before closing the socket. Use the equivalent of `try/finally`.
+3. While anything is open, send a packet at least every 250 ms (`IDLE` is fine). If you go quiet for 1 s the manifold drops you and closes everything. That is the safety net, not the plan.
 4. Never set the fill and dump bits of the same corner together. That blows tank air straight out of the exhaust.
 5. Stop filling at the user's limit: read `bagMaxPressure` from `GETCONFIGVALUES` and stop holding the fill bit once the corner reaches it.
-6. Send only when the bitset changes, plus the heartbeat. Don't stream identical valve frames.
+6. Send only when the bitset changes, plus the heartbeat. Don't stream identical valve packets.
 
 Group controls work by setting several bits together, for example "front up" = bits 0 and 4 (`0x11`).
 
@@ -387,7 +394,7 @@ Clearing bit 8 turns the AP off within about 250 ms and drops your connection. Y
 Bluetooth (the owner's controller and phone) always takes priority over Wi-Fi. A client can run into these limits:
 
 - **Slots:** 2 Wi-Fi stations, 2 TCP connections. A 3rd TCP connection is reset at once.
-- **A client that stops reading:** once about 3 TCP segments are waiting unacknowledged for a connection, the manifold stops sending to it. Status is newest-wins, so nothing piles up; REST replies wait in the 10-deep queue.
+- **A client that stops reading:** once about 3 TCP segments are waiting unacknowledged for a connection, the manifold stops sending to it. Status is newest-wins, so nothing piles up; command replies wait in the 10-deep queue.
 - **Low memory:** if the manifold's free heap stays under 12 KB for 0.5 s, it drops every Wi-Fi connection and disconnects every station. Rejoin and reconnect as usual.
 - **Dropped connections are reset (RST)**, not closed gracefully. Treat a reset like any other disconnect.
 - **Bluetooth gamepads:** while the AP is on, the manifold puts Classic Bluetooth gamepads in sniff mode so they don't starve Wi-Fi. Nothing for a client to do.
@@ -400,7 +407,7 @@ The manifold's serial log (115200 baud) shows each connection, for example `Wi-F
 
 Reference implementations in this repo:
 
-- `PSP_Firmware/src/core/oas_protocol.h` and `.c`: byte-exact C mirror of the packet and framing, with `_Static_assert` size checks, packet builders and a status parser.
+- `PSP_Firmware/src/core/oas_protocol.h` and `.c`: byte-exact C mirror of the packet, with a `_Static_assert` size check, packet builders and a status parser.
 - `PSP_Firmware/src/core/oas_client.c`: client state (auth, status, presets, valve bits from held buttons).
 - `PSP_Firmware/tools/oas_wifi_client.py`: a small Python client for a laptop joined to the AP. It covers status, presets, air-up, a timed valve hold and the silence-timeout tests.
 - `PSP_Firmware/tools/mock_manifold.py`: a fake manifold on TCP 7272 for developing without hardware. It handles auth, status, presets, air-up and valves (no settings), with the same 5 s / 3 s / 1 s timeouts.
@@ -410,10 +417,14 @@ Reference implementations in this repo:
 ```python
 import socket, struct, time
 
-FRAME, REST, STATUS, VALVE, PING = 105, 0, 1, 2, 3
+SIZE = 104
+IDLE, STATUSREPORT, PRESETREPORT, AUTHPACKET, WIFIVALVECONTROL = 0, 1, 18, 22, 40
 
-def frame(channel, cmd=0, args=b""):
-    return bytes([channel]) + struct.pack("<HBB", cmd, 0, 0) + args.ljust(100, b"\0")
+def packet(cmd, args=b""):
+    return struct.pack("<HBB", cmd, 0, 0) + args.ljust(100, b"\0")
+
+def cmd_of(p):
+    return struct.unpack_from("<H", p)[0]
 
 class Manifold:
     def __init__(self, host="192.168.4.1", port=7272):
@@ -427,10 +438,10 @@ class Manifold:
         self.last_tx = time.monotonic()
 
     def poll(self):
-        """Keeps the heartbeat going; returns the next whole frame or None."""
+        """Keeps the heartbeat going; returns the next whole packet or None."""
         if time.monotonic() - self.last_tx >= (0.25 if self.valves else 1.0):
-            self.send(frame(PING))
-        if len(self.buf) < FRAME:
+            self.send(packet(IDLE))
+        if len(self.buf) < SIZE:
             try:
                 data = self.sock.recv(4096)
                 if not data:
@@ -438,40 +449,40 @@ class Manifold:
                 self.buf += data
             except socket.timeout:
                 return None
-        if len(self.buf) < FRAME:
+        if len(self.buf) < SIZE:
             return None
-        f, self.buf = self.buf[:FRAME], self.buf[FRAME:]
-        return f
+        p, self.buf = self.buf[:SIZE], self.buf[SIZE:]
+        return p
 
     def auth(self, passkey):
-        self.send(frame(REST, 22, struct.pack("<II", passkey, 0)))
+        self.send(packet(AUTHPACKET, struct.pack("<II", passkey, 0)))
         deadline = time.monotonic() + 4
         while time.monotonic() < deadline:
-            f = self.poll()
-            if f and f[0] == REST and struct.unpack_from("<H", f, 1)[0] == 22:
-                return struct.unpack_from("<I", f, 9)[0] == 1
+            p = self.poll()
+            if p and cmd_of(p) == AUTHPACKET:
+                return struct.unpack_from("<I", p, 8)[0] == 1
         raise TimeoutError("no auth reply")
 
     def set_valves(self, bits):
         self.valves = bits
-        self.send(bytes([VALVE]) + struct.pack("<I", bits) + bytes(100))
+        self.send(packet(WIFIVALVECONTROL, struct.pack("<I", bits)))
 
-def decode_status(f):
-    fp, rp, fd, rd, tank = struct.unpack_from("<5H", f, 5)
-    return {"fp": fp, "rp": rp, "fd": fd, "rd": rd, "tank": tank, "ai": f[15],
-            "flags": struct.unpack_from("<I", f, 17)[0], "battery_mv": struct.unpack_from("<H", f, 21)[0]}
+def decode_status(p):
+    fp, rp, fd, rd, tank = struct.unpack_from("<5H", p, 4)
+    return {"fp": fp, "rp": rp, "fd": fd, "rd": rd, "tank": tank, "ai": p[14],
+            "flags": struct.unpack_from("<I", p, 16)[0], "battery_mv": struct.unpack_from("<H", p, 20)[0]}
 
 m = Manifold()
 if not m.auth(202777):
     raise SystemExit("wrong passkey")
-m.send(frame(REST, 18, bytes(8) + struct.pack("<H", 0)))  # read preset 0
+m.send(packet(PRESETREPORT, bytes(8) + struct.pack("<H", 0)))  # read preset 0
 end = time.monotonic() + 5
 while time.monotonic() < end:
-    f = m.poll()
-    if f and f[0] == STATUS:
-        print(decode_status(f))
-    elif f and f[0] == REST and struct.unpack_from("<H", f, 1)[0] == 18:
-        print("preset", struct.unpack_from("<5H", f, 5))
+    p = m.poll()
+    if p and cmd_of(p) == STATUSREPORT:
+        print(decode_status(p))
+    elif p and cmd_of(p) == PRESETREPORT:
+        print("preset", struct.unpack_from("<5H", p, 4))
 m.set_valves(0)  # always leave every valve closed
 ```
 
@@ -480,10 +491,10 @@ m.set_valves(0)  # always leave every valve closed
 Run these against a bench manifold (or the mock where noted) before using the client on a car:
 
 1. Wrong passkey: the reply is `FAIL` and the socket is reset within about 1 s. (mock)
-2. Right passkey: STATUS frames arrive about every 250 ms. (mock)
+2. Right passkey: status packets arrive about every 250 ms. (mock)
 3. Stop sending: the manifold drops the connection after about 3 s. (mock)
 4. Hold a valve, then stop sending: dropped after about 1 s and the valve closes. (mock)
-5. Release the control: a `0` VALVECONTROL frame goes out at once.
+5. Release the control: a `WIFIVALVECONTROL` packet with bitset `0` goes out at once.
 6. Turn the client's Wi-Fi off or kill the app while holding: the valve closes within about 1 s.
 7. Reboot the manifold: the client notices within about 2 s and reconnects once the AP is back.
 8. Change a setting from the controller while connected: your client handles the unprompted `GETCONFIGVALUES`.
@@ -494,7 +505,7 @@ Run these against a bench manifold (or the mock where noted) before using the cl
 
 MUST:
 
-- Send whole 105-byte frames, little-endian, zero-padded; reassemble incoming frames from the stream.
+- Send whole 104-byte packets, little-endian, zero-padded; reassemble incoming packets from the stream.
 - Authenticate within 5 s and wait for `SUCCESS`; one `AuthPacket` per connection; never send `AUTHRESULT_UPDATEKEY` by accident.
 - Ping at least every 1 s, and every 250 ms while any valve bit is set.
 - Treat a closed socket or 2 s without status as a lost link.
@@ -508,7 +519,7 @@ SHOULD:
 - Prefer presets (`AIRUPQUICK`) over manual valves.
 - Put `REBOOT`, `TURNOFF`, `STARTWEB`, `DETECTPRESSURESENSORS`, `RESETAIPKT`, gamepad forget and height calibration behind a confirmation, or leave them out.
 - Show the firmware version (`UPDATESTATUSREQUEST`) so users can report it.
-- Ignore unknown status bits, unknown `cmd` values and unknown channels.
+- Ignore unknown status bits and unknown `cmd` values.
 - Retry connections every 1-3 s, not faster.
 
 ---
@@ -516,7 +527,8 @@ SHOULD:
 ## 13. Compatibility
 
 - There is no version negotiation. The packets are the BLE protocol's, defined once in `ESP32_SHARED_LIBS/src/BTOas.h`.
-- In this repo any change to the packets or framing updates the manifold, the wireless controller, the mobile app and the PSP app together. Third-party clients should pin to a firmware version and re-check this guide when the manifold updates.
+- An earlier draft of this guide put a channel byte in front of every packet (105-byte frames). That format was never released and no longer works.
+- In this repo any change to the packets updates the manifold, the wireless controller, the mobile app and the PSP app together. Third-party clients should pin to a firmware version and re-check this guide when the manifold updates.
 - Manifolds on firmware from before the Wi-Fi transport have no AP at all.
 
 Related: `BLE_API_DOCUMENTATION.md` (the same commands over Bluetooth LE, with more detail on each) and `PSP_Firmware/README.md` (the PSP app).

@@ -44,8 +44,8 @@ typedef struct {
 /* Fresh state for a new TCP connection (link = AUTHING, valves closed) */
 void oas_client_reset(oas_client_t *c, int64_t now_ms);
 
-/* Feed one received frame */
-void oas_client_handle_frame(oas_client_t *c, const uint8_t frame[OAS_FRAME_SIZE], int64_t now_ms);
+/* Feed one received packet */
+void oas_client_handle_packet(oas_client_t *c, const oas_packet_t *p, int64_t now_ms);
 
 /* True when authed but no status arrived for OAS_SIGNAL_LOST_MS */
 bool oas_client_signal_lost(const oas_client_t *c, int64_t now_ms);

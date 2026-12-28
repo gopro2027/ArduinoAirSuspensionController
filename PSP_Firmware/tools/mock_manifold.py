@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
-"""Fake OAS-Man manifold speaking the Wi-Fi transport (TCP 7272, 105-byte frames) for PSP/PPSSPP development."""
+"""Fake OAS-Man manifold speaking the Wi-Fi transport (TCP 7272, 104-byte BTOasPackets) for PSP/PPSSPP development."""
 import argparse
 import socket
 import struct
 import threading
 import time
 
-FRAME_SIZE = 105
-CH_REST, CH_STATUS, CH_VALVECONTROL, CH_PING = 0, 1, 2, 3
-CMD_STATUSREPORT, CMD_AIRUPQUICK, CMD_PRESETREPORT, CMD_AUTHPACKET = 1, 7, 18, 22
+PACKET_SIZE = 104
+CMD_IDLE, CMD_STATUSREPORT, CMD_AIRUPQUICK, CMD_PRESETREPORT, CMD_AUTHPACKET, CMD_WIFIVALVECONTROL = 0, 1, 7, 18, 22, 40
 AUTH_WAITING, AUTH_SUCCESS, AUTH_FAIL = 0, 1, 2
 AUTH_TIMEOUT_S = 5.0
 SILENCE_TIMEOUT_S = 3.0
@@ -21,10 +20,6 @@ PRESETS = [[60, 60, 60, 60], [80, 80, 80, 80], [100, 105, 100, 105], [120, 125, 
 
 def packet(cmd, args=b""):
     return struct.pack("<HBB", cmd, 0, 0) + args.ljust(100, b"\0")
-
-
-def frame(channel, pkt):
-    return bytes([channel]) + pkt
 
 
 def valve_names(bits):
@@ -73,7 +68,7 @@ class Car:
                 flags |= 1 << STATUS_ADJUSTING
             values = [int(round(p)) for p in self.pressure] + [int(round(self.tank))]
         args = struct.pack("<5H", *values) + bytes([64, 0]) + struct.pack("<I", flags) + struct.pack("<H", 12700)
-        return frame(CH_STATUS, packet(CMD_STATUSREPORT, args))
+        return packet(CMD_STATUSREPORT, args)
 
 
 def serve_client(conn, addr, car, passkey):
@@ -106,47 +101,46 @@ def serve_client(conn, addr, car, passkey):
                 buf += data
             except socket.timeout:
                 pass
-            while len(buf) >= FRAME_SIZE:
-                f, buf = buf[:FRAME_SIZE], buf[FRAME_SIZE:]
+            while len(buf) >= PACKET_SIZE:
+                p, buf = buf[:PACKET_SIZE], buf[PACKET_SIZE:]
                 last_rx = time.monotonic()
-                channel, payload = f[0], f[1:]
-                cmd = struct.unpack_from("<H", payload)[0]
-                if channel == CH_PING:
+                cmd = struct.unpack_from("<H", p)[0]
+                if cmd == CMD_IDLE:
                     pings += 1
                     if pings % 10 == 0:
                         print("[%s] %d pings" % (name, pings))
-                elif channel == CH_VALVECONTROL:
-                    bits = struct.unpack_from("<I", payload)[0]
+                elif cmd == CMD_WIFIVALVECONTROL:
+                    bits = struct.unpack_from("<I", p, 4)[0]
                     valves_held = bits != 0
                     if authed:
                         with car.lock:
                             car.valves = bits
-                    print("[%s] VALVECONTROL 0x%02X %s%s" % (name, bits, valve_names(bits), "" if authed else " (ignored, not authed)"))
-                elif channel == CH_REST and cmd == CMD_AUTHPACKET:
-                    key, result = struct.unpack_from("<II", payload, 4)
+                    print("[%s] WIFIVALVECONTROL 0x%02X %s%s" % (name, bits, valve_names(bits), "" if authed else " (ignored, not authed)"))
+                elif cmd == CMD_AUTHPACKET:
+                    key, result = struct.unpack_from("<II", p, 4)
                     if result == AUTH_WAITING:
                         authed = key == passkey
                         print("[%s] AUTH passkey %06d -> %s" % (name, key, "SUCCESS" if authed else "FAIL"))
-                        conn.sendall(frame(CH_REST, packet(CMD_AUTHPACKET, struct.pack("<II", key, AUTH_SUCCESS if authed else AUTH_FAIL))))
+                        conn.sendall(packet(CMD_AUTHPACKET, struct.pack("<II", key, AUTH_SUCCESS if authed else AUTH_FAIL)))
                         if not authed:
                             print("[%s] kicked after failed auth" % name)
                             return
                 elif not authed:
                     print("[%s] cmd %d ignored before auth" % (name, cmd))
-                elif channel == CH_REST and cmd == CMD_PRESETREPORT:
-                    index = struct.unpack_from("<H", payload, 4 + 8)[0]
+                elif cmd == CMD_PRESETREPORT:
+                    index = struct.unpack_from("<H", p, 4 + 8)[0]
                     if 0 <= index < len(PRESETS):
                         args = struct.pack("<5H", *(PRESETS[index] + [index]))
-                        conn.sendall(frame(CH_REST, packet(CMD_PRESETREPORT, args)))
+                        conn.sendall(packet(CMD_PRESETREPORT, args))
                         print("[%s] PRESETREPORT %d -> %s" % (name, index, PRESETS[index]))
-                elif channel == CH_REST and cmd == CMD_AIRUPQUICK:
-                    index = struct.unpack_from("<I", payload, 4)[0]
+                elif cmd == CMD_AIRUPQUICK:
+                    index = struct.unpack_from("<I", p, 4)[0]
                     if 0 <= index < len(PRESETS):
                         with car.lock:
                             car.targets = list(PRESETS[index])
                     print("[%s] AIRUPQUICK preset %d" % (name, index))
                 else:
-                    print("[%s] channel %d cmd %d (not simulated)" % (name, channel, cmd))
+                    print("[%s] cmd %d (not simulated)" % (name, cmd))
     except OSError as e:
         print("[%s] socket error: %s" % (name, e))
     finally:

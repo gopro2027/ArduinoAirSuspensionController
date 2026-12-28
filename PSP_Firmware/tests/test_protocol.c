@@ -10,44 +10,44 @@ static int failures = 0;
 
 static void test_sizes(void) {
     CHECK(sizeof(oas_packet_t) == 104);
-    CHECK(OAS_FRAME_SIZE == 105);
 }
 
-static void test_auth_frame(void) {
-    uint8_t f[OAS_FRAME_SIZE];
-    oas_build_auth(f, 202777); /* 202777 = 0x00031819 */
-    CHECK(f[0] == OAS_CH_REST);
-    CHECK(f[1] == 22 && f[2] == 0);            /* cmd AUTHPACKET, little-endian */
-    CHECK(f[3] == 0 && f[4] == 0);             /* sender, recipient */
-    CHECK(f[5] == 0x19 && f[6] == 0x18 && f[7] == 0x03 && f[8] == 0x00); /* args32[0] = passkey */
-    CHECK(f[9] == 0 && f[10] == 0 && f[11] == 0 && f[12] == 0);          /* args32[1] = WAITING */
-    for (int i = 13; i < OAS_FRAME_SIZE; i++) CHECK(f[i] == 0);
+static void test_auth_packet(void) {
+    oas_packet_t p;
+    const uint8_t *b = (const uint8_t *)&p;
+    oas_build_auth(&p, 202777); /* 202777 = 0x00031819 */
+    CHECK(b[0] == 22 && b[1] == 0);            /* cmd AUTHPACKET, little-endian */
+    CHECK(b[2] == 0 && b[3] == 0);             /* sender, recipient */
+    CHECK(b[4] == 0x19 && b[5] == 0x18 && b[6] == 0x03 && b[7] == 0x00); /* args32[0] = passkey */
+    for (int i = 8; i < OAS_PACKET_SIZE; i++) CHECK(b[i] == 0);          /* args32[1] = WAITING, rest unused */
 }
 
-static void test_airup_and_preset_frames(void) {
-    uint8_t f[OAS_FRAME_SIZE];
-    oas_build_airup(f, 3);
-    CHECK(f[0] == OAS_CH_REST && f[1] == 7 && f[5] == 3 && f[6] == 0);
-    oas_build_preset_request(f, 4);
-    CHECK(f[0] == OAS_CH_REST && f[1] == 18);
-    CHECK(f[5 + 8] == 4 && f[5 + 9] == 0);     /* args16[4] = profile index */
+static void test_airup_and_preset_packets(void) {
+    oas_packet_t p;
+    const uint8_t *b = (const uint8_t *)&p;
+    oas_build_airup(&p, 3);
+    CHECK(b[0] == 7 && b[4] == 3 && b[5] == 0);
+    oas_build_preset_request(&p, 4);
+    CHECK(b[0] == 18);
+    CHECK(b[4 + 8] == 4 && b[4 + 9] == 0);     /* args16[4] = profile index */
 }
 
-static void test_valve_and_ping_frames(void) {
-    uint8_t f[OAS_FRAME_SIZE];
-    oas_build_valve(f, 0x81);
-    CHECK(f[0] == OAS_CH_VALVECONTROL && f[1] == 0x81 && f[2] == 0 && f[3] == 0 && f[4] == 0);
-    oas_build_ping(f);
-    CHECK(f[0] == OAS_CH_PING);
-    for (int i = 1; i < OAS_FRAME_SIZE; i++) CHECK(f[i] == 0);
+static void test_valve_and_ping_packets(void) {
+    oas_packet_t p;
+    const uint8_t *b = (const uint8_t *)&p;
+    oas_build_valve(&p, 0x81);
+    CHECK(b[0] == 40 && b[1] == 0 && b[2] == 0 && b[3] == 0); /* cmd WIFIVALVECONTROL */
+    CHECK(b[4] == 0x81);                       /* args32[0] = bitset */
+    for (int i = 5; i < OAS_PACKET_SIZE; i++) CHECK(b[i] == 0);
+    oas_build_ping(&p);
+    for (int i = 0; i < OAS_PACKET_SIZE; i++) CHECK(b[i] == 0); /* IDLE = all zeros */
 }
 
 /* Status bytes laid out as StatusPacket::StatusPacket in BTOas.cpp builds them */
-static void make_status_frame(uint8_t f[OAS_FRAME_SIZE]) {
-    memset(f, 0, OAS_FRAME_SIZE);
-    f[0] = OAS_CH_STATUS;
-    f[1] = 1;                                  /* STATUSREPORT */
-    uint8_t *a = f + 5;
+static void make_status_packet(oas_packet_t *p) {
+    memset(p, 0, sizeof(*p));
+    ((uint8_t *)p)[0] = 1;                     /* STATUSREPORT */
+    uint8_t *a = p->args;
     a[0] = 100; a[1] = 0;                      /* FP */
     a[2] = 101; a[3] = 0;                      /* RP */
     a[4] = 102; a[5] = 0;                      /* FD */
@@ -59,10 +59,10 @@ static void make_status_frame(uint8_t f[OAS_FRAME_SIZE]) {
 }
 
 static void test_status_parse(void) {
-    uint8_t f[OAS_FRAME_SIZE];
-    make_status_frame(f);
+    oas_packet_t p;
+    make_status_packet(&p);
     oas_status_t s;
-    CHECK(oas_parse_status((const oas_packet_t *)(f + 1), &s));
+    CHECK(oas_parse_status(&p, &s));
     CHECK(s.pressure[OAS_FP] == 100 && s.pressure[OAS_RP] == 101 && s.pressure[OAS_FD] == 102 && s.pressure[OAS_RD] == 103);
     CHECK(s.pressure[OAS_TANK] == 300);
     CHECK(s.ai_percent == 64);
@@ -84,46 +84,42 @@ static void test_valve_bits(void) {
 
 static void test_client_flow(void) {
     oas_client_t c;
-    uint8_t f[OAS_FRAME_SIZE];
+    oas_packet_t p;
     oas_client_reset(&c, 0);
     CHECK(c.link == OAS_LINK_AUTHING);
 
-    make_status_frame(f); /* status before auth is ignored */
-    oas_client_handle_frame(&c, f, 10);
+    make_status_packet(&p); /* status before auth is ignored */
+    oas_client_handle_packet(&c, &p, 10);
     CHECK(!c.have_status);
 
-    oas_packet_t p;
     oas_packet_init(&p, OAS_CMD_AUTHPACKET);
     oas_set32(&p, 1, OAS_AUTH_SUCCESS);
-    oas_frame_build(f, OAS_CH_REST, &p);
-    oas_client_handle_frame(&c, f, 20);
+    oas_client_handle_packet(&c, &p, 20);
     CHECK(c.link == OAS_LINK_AUTHED);
 
-    make_status_frame(f);
-    oas_client_handle_frame(&c, f, 30);
+    make_status_packet(&p);
+    oas_client_handle_packet(&c, &p, 30);
     CHECK(c.have_status && c.status.pressure[OAS_TANK] == 300);
     CHECK(!oas_client_signal_lost(&c, 30 + OAS_SIGNAL_LOST_MS));
     CHECK(oas_client_signal_lost(&c, 31 + OAS_SIGNAL_LOST_MS));
 
     oas_packet_init(&p, OAS_CMD_PRESETREPORT);
     oas_set16(&p, 0, 80); oas_set16(&p, 1, 81); oas_set16(&p, 2, 82); oas_set16(&p, 3, 83); oas_set16(&p, 4, 2);
-    oas_frame_build(f, OAS_CH_REST, &p);
-    oas_client_handle_frame(&c, f, 40);
+    oas_client_handle_packet(&c, &p, 40);
     CHECK(c.preset_known[2] && c.preset[2][0] == 80 && c.preset[2][3] == 83);
 
     oas_client_reset(&c, 0);
     oas_packet_init(&p, OAS_CMD_AUTHPACKET);
     oas_set32(&p, 1, OAS_AUTH_FAIL);
-    oas_frame_build(f, OAS_CH_REST, &p);
-    oas_client_handle_frame(&c, f, 5);
+    oas_client_handle_packet(&c, &p, 5);
     CHECK(c.link == OAS_LINK_AUTH_FAILED);
 }
 
 int main(void) {
     test_sizes();
-    test_auth_frame();
-    test_airup_and_preset_frames();
-    test_valve_and_ping_frames();
+    test_auth_packet();
+    test_airup_and_preset_packets();
+    test_valve_and_ping_packets();
     test_status_parse();
     test_valve_bits();
     test_client_flow();

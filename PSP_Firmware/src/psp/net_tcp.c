@@ -29,7 +29,7 @@
 
 static int g_sock = -1;
 static bool g_open = false;
-static uint8_t g_rx[OAS_FRAME_SIZE];
+static uint8_t g_rx[OAS_PACKET_SIZE];
 static int g_rx_len = 0;
 static char g_debug[96] = "";
 
@@ -127,12 +127,13 @@ bool oas_tcp_is_open(void) {
     return g_open;
 }
 
-bool oas_tcp_send(const uint8_t frame[OAS_FRAME_SIZE]) {
+bool oas_tcp_send(const oas_packet_t *p) {
     if (!g_open) return false;
+    const uint8_t *bytes = (const uint8_t *)p;
     int sent = 0;
     int retries = 0;
-    while (sent < OAS_FRAME_SIZE) {
-        int n = send(g_sock, frame + sent, OAS_FRAME_SIZE - sent, 0);
+    while (sent < OAS_PACKET_SIZE) {
+        int n = send(g_sock, bytes + sent, OAS_PACKET_SIZE - sent, 0);
         if (n > 0) {
             sent += n;
             continue;
@@ -147,9 +148,9 @@ bool oas_tcp_send(const uint8_t frame[OAS_FRAME_SIZE]) {
     return true;
 }
 
-int oas_tcp_recv(uint8_t frame[OAS_FRAME_SIZE]) {
+int oas_tcp_recv(oas_packet_t *p) {
     if (!g_open) return -1;
-    int n = recv(g_sock, g_rx + g_rx_len, OAS_FRAME_SIZE - g_rx_len, 0);
+    int n = recv(g_sock, g_rx + g_rx_len, OAS_PACKET_SIZE - g_rx_len, 0);
     if (n == 0) {
         sprintf(g_debug, "closed by manifold");
         return -1;
@@ -160,8 +161,8 @@ int oas_tcp_recv(uint8_t frame[OAS_FRAME_SIZE]) {
         return -1;
     }
     g_rx_len += n;
-    if (g_rx_len < OAS_FRAME_SIZE) return 0;
-    memcpy(frame, g_rx, OAS_FRAME_SIZE);
+    if (g_rx_len < OAS_PACKET_SIZE) return 0;
+    memcpy(p, g_rx, OAS_PACKET_SIZE);
     g_rx_len = 0;
     return 1;
 }

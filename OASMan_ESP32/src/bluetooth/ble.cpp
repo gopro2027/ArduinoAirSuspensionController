@@ -621,16 +621,16 @@ void transportClientConnected(uint16_t client)
     });
 }
 
-void transportReceive(uint16_t client, uint8_t channel, const uint8_t *payload, uint16_t len)
+void transportReceive(uint16_t client, const BTOasPacket *packet)
 {
     runOnBtstackThread([&]() {
-        if (channel == OAS_WIFI_CHANNEL_REST)
+        if (packet->cmd == BTOasIdentifier::WIFIVALVECONTROL) // stands in for BLE's VALVECONTROL characteristic
         {
-            handleRestWrite(client, payload, len);
+            handleValveWrite(client, packet->args, sizeof(uint32_t));
         }
-        else if (channel == OAS_WIFI_CHANNEL_VALVECONTROL)
+        else
         {
-            handleValveWrite(client, payload, len);
+            handleRestWrite(client, (const uint8_t *)packet, BTOAS_PACKET_SIZE);
         }
     });
 }

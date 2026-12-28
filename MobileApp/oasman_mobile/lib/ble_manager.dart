@@ -62,6 +62,7 @@ class BTOasIdentifier {
   static const int RFCOMMAND = 37;
   static const int AUXILLARYOUTPUTCONTROL = 38;
   static const int CALIBRATEHEIGHTSENSORS = 39;
+  // 40 is WIFIVALVECONTROL, Wi-Fi only; over BLE use the VALVECONTROL characteristic
 }
 
 /// Which per-wheel height calibration point CALIBRATEHEIGHTSENSORS captures.

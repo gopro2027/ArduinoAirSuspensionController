@@ -9,17 +9,14 @@ void oas_client_reset(oas_client_t *c, int64_t now_ms) {
     c->last_status_ms = now_ms;
 }
 
-void oas_client_handle_frame(oas_client_t *c, const uint8_t frame[OAS_FRAME_SIZE], int64_t now_ms) {
-    const oas_packet_t *p = (const oas_packet_t *)(frame + 1);
-
-    if (frame[0] == OAS_CH_STATUS) {
+void oas_client_handle_packet(oas_client_t *c, const oas_packet_t *p, int64_t now_ms) {
+    if (oas_get_cmd(p) == OAS_CMD_STATUSREPORT) {
         if (c->link == OAS_LINK_AUTHED && oas_parse_status(p, &c->status)) {
             c->have_status = true;
             c->last_status_ms = now_ms;
         }
         return;
     }
-    if (frame[0] != OAS_CH_REST) return;
 
     int result;
     if (oas_parse_auth_result(p, &result)) {

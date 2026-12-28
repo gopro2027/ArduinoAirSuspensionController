@@ -53,7 +53,7 @@ If the manifold crashes or hits a watchdog reset, the AP stays off after the reb
 
 ## Developing without a manifold
 
-`tools/mock_manifold.py` is a fake manifold on TCP 7272. It answers auth (passkey `202777` by default), sends status 4 times a second, replies to preset requests, simulates air-up and held valves, and logs every frame. Like the real one, it closes the connection after a wrong passkey and drops a silent client after 3 s (1 s while it holds a valve).
+`tools/mock_manifold.py` is a fake manifold on TCP 7272. It answers auth (passkey `202777` by default), sends status 4 times a second, replies to preset requests, simulates air-up and held valves, and logs what it receives. Like the real one, it closes the connection after a wrong passkey and drops a silent client after 3 s (1 s while it holds a valve).
 
 ```bash
 python tools/mock_manifold.py                # listens on 0.0.0.0:7272

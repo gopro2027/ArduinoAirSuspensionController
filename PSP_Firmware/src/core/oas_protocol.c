@@ -39,48 +39,29 @@ void oas_packet_init(oas_packet_t *p, uint16_t cmd) {
     b[1] = (uint8_t)(cmd >> 8);
 }
 
-void oas_frame_build(uint8_t frame[OAS_FRAME_SIZE], uint8_t channel, const oas_packet_t *pkt) {
-    frame[0] = channel;
-    if (pkt) {
-        memcpy(frame + 1, pkt, OAS_PACKET_SIZE);
-    } else {
-        memset(frame + 1, 0, OAS_PACKET_SIZE);
-    }
+void oas_build_auth(oas_packet_t *p, uint32_t passkey) {
+    oas_packet_init(p, OAS_CMD_AUTHPACKET);
+    oas_set32(p, 0, passkey);
+    oas_set32(p, 1, OAS_AUTH_WAITING);
 }
 
-void oas_build_auth(uint8_t frame[OAS_FRAME_SIZE], uint32_t passkey) {
-    oas_packet_t p;
-    oas_packet_init(&p, OAS_CMD_AUTHPACKET);
-    oas_set32(&p, 0, passkey);
-    oas_set32(&p, 1, OAS_AUTH_WAITING);
-    oas_frame_build(frame, OAS_CH_REST, &p);
+void oas_build_airup(oas_packet_t *p, int profile) {
+    oas_packet_init(p, OAS_CMD_AIRUPQUICK);
+    oas_set32(p, 0, (uint32_t)profile);
 }
 
-void oas_build_airup(uint8_t frame[OAS_FRAME_SIZE], int profile) {
-    oas_packet_t p;
-    oas_packet_init(&p, OAS_CMD_AIRUPQUICK);
-    oas_set32(&p, 0, (uint32_t)profile);
-    oas_frame_build(frame, OAS_CH_REST, &p);
+void oas_build_preset_request(oas_packet_t *p, int profile) {
+    oas_packet_init(p, OAS_CMD_PRESETREPORT);
+    oas_set16(p, 4, (uint16_t)profile);
 }
 
-void oas_build_preset_request(uint8_t frame[OAS_FRAME_SIZE], int profile) {
-    oas_packet_t p;
-    oas_packet_init(&p, OAS_CMD_PRESETREPORT);
-    oas_set16(&p, 4, (uint16_t)profile);
-    oas_frame_build(frame, OAS_CH_REST, &p);
+void oas_build_valve(oas_packet_t *p, uint32_t bits) {
+    oas_packet_init(p, OAS_CMD_WIFIVALVECONTROL);
+    oas_set32(p, 0, bits);
 }
 
-void oas_build_valve(uint8_t frame[OAS_FRAME_SIZE], uint32_t bits) {
-    memset(frame, 0, OAS_FRAME_SIZE);
-    frame[0] = OAS_CH_VALVECONTROL;
-    frame[1] = (uint8_t)bits;
-    frame[2] = (uint8_t)(bits >> 8);
-    frame[3] = (uint8_t)(bits >> 16);
-    frame[4] = (uint8_t)(bits >> 24);
-}
-
-void oas_build_ping(uint8_t frame[OAS_FRAME_SIZE]) {
-    oas_frame_build(frame, OAS_CH_PING, NULL);
+void oas_build_ping(oas_packet_t *p) {
+    oas_packet_init(p, OAS_CMD_IDLE);
 }
 
 bool oas_parse_status(const oas_packet_t *p, oas_status_t *out) {

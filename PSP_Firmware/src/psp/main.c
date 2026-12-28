@@ -64,14 +64,14 @@ static void on_exit(void) {
     oas_tcp_close();
 }
 
-static void send_frame(const uint8_t frame[OAS_FRAME_SIZE]) {
-    if (!oas_tcp_send(frame)) oas_tcp_close(); /* the next recv sees the closed link and reconnects */
+static void send_packet(const oas_packet_t *p) {
+    if (!oas_tcp_send(p)) oas_tcp_close(); /* the next recv sees the closed link and reconnects */
 }
 
 static void send_valves(uint32_t bits) {
-    uint8_t f[OAS_FRAME_SIZE];
-    oas_build_valve(f, bits);
-    send_frame(f);
+    oas_packet_t p;
+    oas_build_valve(&p, bits);
+    send_packet(&p);
     g_client.sent_valve_bits = bits;
 }
 
@@ -112,23 +112,23 @@ static void start_passkey_entry(app_phase_t return_to) {
     g_phase = APP_PASSKEY;
 }
 
-/* Drain received frames into the client; -1 when the link broke */
+/* Drain received packets into the client; -1 when the link broke */
 static int pump_rx(int64_t t) {
-    uint8_t f[OAS_FRAME_SIZE];
+    oas_packet_t p;
     for (int i = 0; i < 32; i++) {
-        int r = oas_tcp_recv(f);
+        int r = oas_tcp_recv(&p);
         if (r < 0) return -1;
         if (r == 0) return 0;
-        oas_client_handle_frame(&g_client, f, t);
+        oas_client_handle_packet(&g_client, &p, t);
     }
     return 0;
 }
 
 static void request_presets(void) {
-    uint8_t f[OAS_FRAME_SIZE];
+    oas_packet_t p;
     for (int i = 0; i < OAS_PROFILE_COUNT; i++) {
-        oas_build_preset_request(f, i);
-        send_frame(f);
+        oas_build_preset_request(&p, i);
+        send_packet(&p);
     }
 }
 
@@ -232,9 +232,9 @@ int main(void) {
                 if (st == OAS_NET_OK) {
                     g_tcp_pending = false;
                     oas_client_reset(&g_client, t);
-                    uint8_t f[OAS_FRAME_SIZE];
-                    oas_build_auth(f, g_onboard.passkey);
-                    send_frame(f);
+                    oas_packet_t p;
+                    oas_build_auth(&p, g_onboard.passkey);
+                    send_packet(&p);
                     g_last_ping = t;
                     set_phase(APP_AUTHING, t);
                 } else if (st == OAS_NET_FAILED || t - g_phase_start > TCP_CONNECT_TIMEOUT_MS) {
@@ -292,9 +292,9 @@ int main(void) {
             if (pressed & PSP_CTRL_LEFT) target = (oas_target_t)((target + OAS_TARGET_COUNT - 1) % OAS_TARGET_COUNT);
             if (pressed & PSP_CTRL_RIGHT) target = (oas_target_t)((target + 1) % OAS_TARGET_COUNT);
             if ((pressed & PSP_CTRL_CIRCLE) && !lost) {
-                uint8_t f[OAS_FRAME_SIZE];
-                oas_build_airup(f, preset);
-                send_frame(f);
+                oas_packet_t p;
+                oas_build_airup(&p, preset);
+                send_packet(&p);
                 snprintf(toast_buf, sizeof(toast_buf), "Air up to P%d", preset + 1);
                 toast = toast_buf;
                 toast_until = t + TOAST_MS;
@@ -326,9 +326,9 @@ int main(void) {
 
         int ping_interval = g_client.sent_valve_bits ? HELD_PING_INTERVAL_MS : PING_INTERVAL_MS;
         if (oas_tcp_is_open() && (g_phase == APP_AUTHING || g_phase == APP_DASHBOARD) && t - g_last_ping >= ping_interval) {
-            uint8_t f[OAS_FRAME_SIZE];
-            oas_build_ping(f);
-            send_frame(f);
+            oas_packet_t p;
+            oas_build_ping(&p);
+            send_packet(&p);
             g_last_ping = t;
         }
     }

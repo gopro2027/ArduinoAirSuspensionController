@@ -14,14 +14,21 @@ import struct
 import sys
 import time
 
-FRAME_SIZE = 105
-CH_REST, CH_STATUS, CH_VALVECONTROL, CH_PING = 0, 1, 2, 3
-CMD_STATUSREPORT, CMD_AIRUPQUICK, CMD_PRESETREPORT, CMD_AUTHPACKET = 1, 7, 18, 22
+PACKET_SIZE = 104
+CMD_IDLE, CMD_STATUSREPORT, CMD_AIRUPQUICK, CMD_PRESETREPORT, CMD_AUTHPACKET, CMD_WIFIVALVECONTROL = 0, 1, 7, 18, 22, 40
 AUTH_WAITING, AUTH_SUCCESS = 0, 1
 
 
-def frame(channel, cmd=0, args=b""):
-    return bytes([channel]) + struct.pack("<HBB", cmd, 0, 0) + args.ljust(100, b"\0")
+def packet(cmd, args=b""):
+    return struct.pack("<HBB", cmd, 0, 0) + args.ljust(100, b"\0")
+
+
+def valve_packet(bits):
+    return packet(CMD_WIFIVALVECONTROL, struct.pack("<I", bits))
+
+
+def cmd_of(p):
+    return struct.unpack_from("<H", p)[0]
 
 
 class Link:
@@ -37,9 +44,9 @@ class Link:
         self.sock.sendall(data)
 
     def poll(self, ping=True):
-        """Returns the next complete frame or None; pings every second so the manifold keeps us."""
+        """Returns the next complete packet or None; pings every second so the manifold keeps us."""
         if ping and time.monotonic() - self.last_ping >= self.ping_interval:
-            self.send(frame(CH_PING))
+            self.send(packet(CMD_IDLE))
             self.last_ping = time.monotonic()
         try:
             data = self.sock.recv(4096)
@@ -48,27 +55,27 @@ class Link:
             self.buf += data
         except socket.timeout:
             pass
-        if len(self.buf) >= FRAME_SIZE:
-            f, self.buf = self.buf[:FRAME_SIZE], self.buf[FRAME_SIZE:]
-            return f
+        if len(self.buf) >= PACKET_SIZE:
+            p, self.buf = self.buf[:PACKET_SIZE], self.buf[PACKET_SIZE:]
+            return p
         return None
 
     def auth(self, passkey):
-        self.send(frame(CH_REST, CMD_AUTHPACKET, struct.pack("<II", passkey, AUTH_WAITING)))
+        self.send(packet(CMD_AUTHPACKET, struct.pack("<II", passkey, AUTH_WAITING)))
         deadline = time.monotonic() + 4
         while time.monotonic() < deadline:
-            f = self.poll()
-            if f and f[0] == CH_REST and struct.unpack_from("<H", f, 1)[0] == CMD_AUTHPACKET:
-                result = struct.unpack_from("<I", f, 1 + 4 + 4)[0]
+            p = self.poll()
+            if p and cmd_of(p) == CMD_AUTHPACKET:
+                result = struct.unpack_from("<I", p, 4 + 4)[0]
                 return result == AUTH_SUCCESS
         raise TimeoutError("no auth reply")
 
 
-def describe_status(f):
-    p = struct.unpack_from("<5H", f, 5)
-    flags = struct.unpack_from("<I", f, 5 + 12)[0]
-    mv = struct.unpack_from("<H", f, 5 + 16)[0]
-    return "FP %3d  RP %3d  FD %3d  RD %3d  tank %3d  flags 0x%03X  batt %d mV" % (p + (flags, mv))
+def describe_status(p):
+    pressures = struct.unpack_from("<5H", p, 4)
+    flags = struct.unpack_from("<I", p, 4 + 12)[0]
+    mv = struct.unpack_from("<H", p, 4 + 16)[0]
+    return "FP %3d  RP %3d  FD %3d  RD %3d  tank %3d  flags 0x%03X  batt %d mV" % (pressures + (flags, mv))
 
 
 def main():
@@ -98,36 +105,36 @@ def main():
     if args.action == "status":
         end = time.monotonic() + args.seconds
         while time.monotonic() < end:
-            f = link.poll()
-            if f and f[0] == CH_STATUS:
-                print(describe_status(f))
+            p = link.poll()
+            if p and cmd_of(p) == CMD_STATUSREPORT:
+                print(describe_status(p))
     elif args.action == "valve":
-        link.send(bytes([CH_VALVECONTROL]) + struct.pack("<I", args.bits) + b"\0" * 100)
+        link.send(valve_packet(args.bits))
         link.ping_interval = 0.25
         print("valves 0x%02X open for %d ms" % (args.bits, args.hold_ms))
         end = time.monotonic() + args.hold_ms / 1000
         while time.monotonic() < end:
             link.poll()
-        link.send(bytes([CH_VALVECONTROL]) + b"\0" * 104)
+        link.send(valve_packet(0))
         print("valves closed")
     elif args.action == "airup":
-        link.send(frame(CH_REST, CMD_AIRUPQUICK, struct.pack("<I", args.preset)))
+        link.send(packet(CMD_AIRUPQUICK, struct.pack("<I", args.preset)))
         print("air up to preset index %d sent" % args.preset)
         time.sleep(0.3)
     elif args.action == "presets":
         for i in range(5):
-            link.send(frame(CH_REST, CMD_PRESETREPORT, b"\0" * 8 + struct.pack("<H", i)))
+            link.send(packet(CMD_PRESETREPORT, b"\0" * 8 + struct.pack("<H", i)))
         got = 0
         end = time.monotonic() + 3
         while got < 5 and time.monotonic() < end:
-            f = link.poll()
-            if f and f[0] == CH_REST and struct.unpack_from("<H", f, 1)[0] == CMD_PRESETREPORT:
-                p = struct.unpack_from("<5H", f, 5)
-                print("preset %d: FP %d RP %d FD %d RD %d" % (p[4], p[0], p[1], p[2], p[3]))
+            p = link.poll()
+            if p and cmd_of(p) == CMD_PRESETREPORT:
+                v = struct.unpack_from("<5H", p, 4)
+                print("preset %d: FP %d RP %d FD %d RD %d" % (v[4], v[0], v[1], v[2], v[3]))
                 got += 1
     elif args.action == "silent":
         if args.holding:
-            link.send(bytes([CH_VALVECONTROL]) + struct.pack("<I", 0x01) + b"\0" * 100)
+            link.send(valve_packet(0x01))
         start = time.monotonic()
         try:
             while time.monotonic() - start < 10:

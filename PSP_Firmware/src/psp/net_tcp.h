@@ -29,10 +29,10 @@ void oas_net_disconnect_ap(void);
 bool oas_tcp_open(void);
 oas_net_status_t oas_tcp_poll_open(void);
 bool oas_tcp_is_open(void);
-/* Sends one whole frame; false means the link is broken */
-bool oas_tcp_send(const uint8_t frame[OAS_FRAME_SIZE]);
-/* 1 = a full frame was received, 0 = nothing yet, -1 = link closed or broken */
-int oas_tcp_recv(uint8_t frame[OAS_FRAME_SIZE]);
+/* Sends one whole packet; false means the link is broken */
+bool oas_tcp_send(const oas_packet_t *p);
+/* 1 = a full packet was received, 0 = nothing yet, -1 = link closed or broken */
+int oas_tcp_recv(oas_packet_t *p);
 void oas_tcp_close(void);
 
 void oas_net_shutdown(void);

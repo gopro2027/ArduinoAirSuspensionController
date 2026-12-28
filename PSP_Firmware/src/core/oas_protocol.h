@@ -1,4 +1,4 @@
-/* oas_protocol.h - byte-exact mirror of BTOasPacket + the Wi-Fi framing in ESP32_SHARED_LIBS/src/BTOas.h; keep in sync. */
+/* oas_protocol.h - byte-exact mirror of BTOasPacket, the only thing the Wi-Fi transport carries; see ESP32_SHARED_LIBS/src/BTOas.h; keep in sync. */
 #ifndef OAS_PROTOCOL_H
 #define OAS_PROTOCOL_H
 
@@ -12,24 +12,16 @@ extern "C" {
 #define OAS_WIFI_TCP_PORT 7272
 #define OAS_MANIFOLD_IP "192.168.4.1"
 #define OAS_PACKET_SIZE 104
-#define OAS_FRAME_SIZE (1 + OAS_PACKET_SIZE)
 #define OAS_PROFILE_COUNT 5 /* MAX_PROFILE_COUNT in user_defines.h */
-
-/* OasWifiChannel */
-enum {
-    OAS_CH_REST = 0,
-    OAS_CH_STATUS = 1,
-    OAS_CH_VALVECONTROL = 2,
-    OAS_CH_PING = 3
-};
 
 /* BTOasIdentifier (only the ones this client uses) */
 enum {
-    OAS_CMD_IDLE = 0,
+    OAS_CMD_IDLE = 0, /* heartbeat */
     OAS_CMD_STATUSREPORT = 1,
     OAS_CMD_AIRUPQUICK = 7,
     OAS_CMD_PRESETREPORT = 18,
-    OAS_CMD_AUTHPACKET = 22
+    OAS_CMD_AUTHPACKET = 22,
+    OAS_CMD_WIFIVALVECONTROL = 40 /* Wi-Fi only, args32[0] = valve bitset */
 };
 
 /* AuthResult */
@@ -84,13 +76,11 @@ void oas_set32(oas_packet_t *p, int index, uint32_t value);
 uint16_t oas_get_cmd(const oas_packet_t *p);
 void oas_packet_init(oas_packet_t *p, uint16_t cmd);
 
-/* Frames: 1 channel byte + one packet; pkt NULL sends a zeroed payload */
-void oas_frame_build(uint8_t frame[OAS_FRAME_SIZE], uint8_t channel, const oas_packet_t *pkt);
-void oas_build_auth(uint8_t frame[OAS_FRAME_SIZE], uint32_t passkey);
-void oas_build_airup(uint8_t frame[OAS_FRAME_SIZE], int profile);
-void oas_build_preset_request(uint8_t frame[OAS_FRAME_SIZE], int profile);
-void oas_build_valve(uint8_t frame[OAS_FRAME_SIZE], uint32_t bits);
-void oas_build_ping(uint8_t frame[OAS_FRAME_SIZE]);
+void oas_build_auth(oas_packet_t *p, uint32_t passkey);
+void oas_build_airup(oas_packet_t *p, int profile);
+void oas_build_preset_request(oas_packet_t *p, int profile);
+void oas_build_valve(oas_packet_t *p, uint32_t bits);
+void oas_build_ping(oas_packet_t *p);
 
 /* Parsers return false if the packet is not that type */
 bool oas_parse_status(const oas_packet_t *p, oas_status_t *out);

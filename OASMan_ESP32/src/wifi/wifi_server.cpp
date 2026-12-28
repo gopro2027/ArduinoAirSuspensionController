@@ -32,11 +32,11 @@ struct WifiClientSlot
     volatile bool kick;
     int fd;
     unsigned long lastRxMs;
-    bool valvesHeld; // last VALVECONTROL frame from this client was non-zero
+    bool valvesHeld; // last WIFIVALVECONTROL packet from this client was non-zero
     unsigned long kickedAtMs; // 0 until a kick starts flushing the AUTHRESULT_FAIL reply
-    uint8_t rx[OAS_WIFI_FRAME_SIZE];
+    BTOasPacket rx;
     size_t rxLen;
-    uint8_t tx[OAS_WIFI_FRAME_SIZE];
+    BTOasPacket tx;
     size_t txLen;
     size_t txOff;
     QueueHandle_t restQueue;
@@ -193,7 +193,7 @@ static void readClient(int i)
     WifiClientSlot &s = slots[i];
     while (s.active)
     {
-        int n = recv(s.fd, s.rx + s.rxLen, OAS_WIFI_FRAME_SIZE - s.rxLen, 0);
+        int n = recv(s.fd, (uint8_t *)&s.rx + s.rxLen, BTOAS_PACKET_SIZE - s.rxLen, 0);
         if (n == 0)
         {
             dropClient(i, "closed by client");
@@ -208,20 +208,19 @@ static void readClient(int i)
             return;
         }
         s.rxLen += n;
-        if (s.rxLen < OAS_WIFI_FRAME_SIZE)
+        if (s.rxLen < BTOAS_PACKET_SIZE)
         {
             continue;
         }
         s.rxLen = 0;
         s.lastRxMs = millis();
-        uint8_t channel = s.rx[0];
-        if (channel == OAS_WIFI_CHANNEL_VALVECONTROL)
+        if (s.rx.cmd == BTOasIdentifier::WIFIVALVECONTROL)
         {
-            s.valvesHeld = (s.rx[1] | s.rx[2] | s.rx[3] | s.rx[4]) != 0;
+            s.valvesHeld = s.rx.args32()[0].i != 0;
         }
-        if (channel == OAS_WIFI_CHANNEL_REST || channel == OAS_WIFI_CHANNEL_VALVECONTROL)
+        if (s.rx.cmd != BTOasIdentifier::IDLE) // IDLE is the heartbeat; passing it on would feed the shutoff keep-alive
         {
-            transportReceive(idOf(i), channel, s.rx + 1, BTOAS_PACKET_SIZE);
+            transportReceive(idOf(i), &s.rx);
         }
     }
 }
@@ -239,22 +238,15 @@ static void writeClient(int i)
             {
                 return; // nothing to send, or the client isn't reading what it already has
             }
-            if (xQueueReceive(s.restQueue, s.tx + 1, 0) == pdTRUE)
-            {
-                s.tx[0] = OAS_WIFI_CHANNEL_REST;
-            }
-            else if (millis() - s.lastRxMs < WIFI_STATUS_STALE_MS && xQueueReceive(s.statusMailbox, s.tx + 1, 0) == pdTRUE)
-            {
-                s.tx[0] = OAS_WIFI_CHANNEL_STATUS;
-            }
-            else
+            if (xQueueReceive(s.restQueue, &s.tx, 0) != pdTRUE &&
+                (millis() - s.lastRxMs >= WIFI_STATUS_STALE_MS || xQueueReceive(s.statusMailbox, &s.tx, 0) != pdTRUE))
             {
                 return;
             }
-            s.txLen = OAS_WIFI_FRAME_SIZE;
+            s.txLen = BTOAS_PACKET_SIZE;
             s.txOff = 0;
         }
-        int n = send(s.fd, s.tx + s.txOff, s.txLen - s.txOff, 0);
+        int n = send(s.fd, (uint8_t *)&s.tx + s.txOff, s.txLen - s.txOff, 0);
         if (n < 0)
         {
             if (errno != EAGAIN && errno != EWOULDBLOCK)
