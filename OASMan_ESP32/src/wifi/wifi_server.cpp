@@ -191,7 +191,7 @@ static void acceptClient()
 static void readClient(int i)
 {
     WifiClientSlot &s = slots[i];
-    while (s.active)
+    while (s.active && !s.kick) // packets behind a wrong passkey must not count as more guesses
     {
         int n = recv(s.fd, (uint8_t *)&s.rx + s.rxLen, BTOAS_PACKET_SIZE - s.rxLen, 0);
         if (n == 0)
@@ -451,6 +451,7 @@ static bool startAp()
         }
         return false;
     }
+    esp_wifi_set_max_tx_power(44); // 11 dBm, near BLE's +9; at 13 and up the bench board's signal sank 10-25 dB within minutes of load
     configureApIp();
     if (!openListenSocket())
     {
