@@ -612,6 +612,8 @@ void ble_setup()
 
 volatile bool bleSetupDone = false;
 
+#pragma region externally used
+
 // Non-BLE transports (Wi-Fi) enter here from their own task; each call hops onto the BTstack thread
 void transportClientConnected(uint16_t client)
 {
@@ -654,6 +656,8 @@ void bleSetGamepadSniff(bool on)
         }
     });
 }
+
+#pragma endregion
 
 ConfigValuesPacket buildCurrentConfigValuesPacket()
 {
