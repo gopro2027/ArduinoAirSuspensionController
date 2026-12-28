@@ -389,6 +389,11 @@ void LCD_Init(void)
     };
     ESP_ERROR_CHECK_WITHOUT_ABORT(esp_lcd_new_panel_co5300(io_handle, &panel_config, &panel_handle));
     ESP_ERROR_CHECK_WITHOUT_ABORT(esp_lcd_panel_set_gap(panel_handle, CO5300_X_GAP, CO5300_Y_GAP));
+    pinMode(EXAMPLE_PIN_NUM_LCD_RST_NON_C, OUTPUT);
+    digitalWrite(EXAMPLE_PIN_NUM_LCD_RST_NON_C, LOW);
+    delay(10);
+    digitalWrite(EXAMPLE_PIN_NUM_LCD_RST_NON_C, HIGH);
+    // Pulses the 1.75C reset pin, and its 200ms release wait covers the non-C pin above too
     ESP_ERROR_CHECK_WITHOUT_ABORT(esp_lcd_panel_reset(panel_handle));
     ESP_ERROR_CHECK_WITHOUT_ABORT(esp_lcd_panel_init(panel_handle));
     ESP_ERROR_CHECK_WITHOUT_ABORT(esp_lcd_panel_disp_on_off(panel_handle, true));
