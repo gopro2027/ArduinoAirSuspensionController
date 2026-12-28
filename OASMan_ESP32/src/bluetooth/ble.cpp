@@ -335,9 +335,9 @@ static void handleRestWrite(hci_con_handle_t con_handle, const uint8_t *buffer, 
     const uint16_t copyLen =
         buffer_size < BTOAS_PACKET_SIZE ? buffer_size : BTOAS_PACKET_SIZE;
     memcpy(&rxRestPacket, buffer, copyLen);
-    rxRestPacket.dump();
     if (isAuthed(con_handle))
     {
+        rxRestPacket.dump(); // authed clients only: ~18 ms of serial on this thread, so a stranger on the open AP could stall BLE with it
         runReceivedPacket(con_handle, &rxRestPacket);
     }
 

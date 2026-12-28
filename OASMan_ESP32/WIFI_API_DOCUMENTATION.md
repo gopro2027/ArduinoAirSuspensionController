@@ -395,7 +395,7 @@ Bluetooth (the owner's controller and phone) always takes priority over Wi-Fi. A
 
 - **Slots:** 2 Wi-Fi stations, 2 TCP connections. A 3rd TCP connection is reset at once.
 - **A client that stops reading:** once about 3 TCP segments are waiting unacknowledged for a connection, the manifold stops sending to it. Status is newest-wins, so nothing piles up; command replies wait in the 10-deep queue.
-- **Low memory:** if the manifold's free heap stays under 12 KB for 0.5 s, it drops every Wi-Fi connection and disconnects every station. Rejoin and reconnect as usual.
+- **Low memory:** if the manifold's free heap stays under 12 KB for 0.5 s, it drops every Wi-Fi connection and disconnects every station. Rejoin and reconnect as usual. Measured numbers are in [docs/wifi-ap-memory.md](docs/wifi-ap-memory.md).
 - **Dropped connections are reset (RST)**, not closed gracefully. Treat a reset like any other disconnect.
 - **Bluetooth gamepads:** while the AP is on, the manifold puts Classic Bluetooth gamepads in sniff mode so they don't starve Wi-Fi. Nothing for a client to do.
 
