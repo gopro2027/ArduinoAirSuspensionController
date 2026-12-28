@@ -1,0 +1,15 @@
+{"title": "Try it", "about": "Fit the screen, the screws and the cable", "show": "world", "format": "4.160", "physics": 8, "result": "simulated",
+ "place": "workbench",
+ "design": {"fixed": true, "flexible": ["screw", "board", "cable"]},
+ "camera": {"from": ["32 deg", "14 deg"], "at": ["-8 mm", "10 mm", "28 mm"], "span": "230 mm"},
+ "scenes": [
+  {"title": "Fit the screen", "duration": "10 s", "expect": [],
+   "joints": {"screen_out": {"start": "42 mm", "friction": "0.5 N"}, "screws_out": {"start": "33 mm", "friction": "0.3 N"}},
+   "steps": [
+    {"t": 0, "for": "0.1 s", "change": "cable", "opacity": 0, "shift": ["4 mm", 0, 0]},
+    {"t": "0.8 s", "for": "1.8 s", "drive": "screen_out", "to": "0 mm", "hold": "999 s"},
+    {"t": "2.6 s", "for": "1 s", "camera": {"from": ["145 deg", "18 deg"], "at": ["0 mm", "20 mm", "28 mm"], "span": "230 mm"}},
+    {"t": "3.7 s", "for": "1.8 s", "drive": "screws_out", "to": "0 mm", "hold": "999 s"},
+    {"t": "5.7 s", "for": "1.2 s", "camera": {"from": ["55 deg", "16 deg"], "at": ["8 mm", "28 mm", "28 mm"], "span": "220 mm"}},
+    {"t": "6.9 s", "for": "0.4 s", "change": "cable", "opacity": 1},
+    {"t": "7.5 s", "for": "1.2 s", "change": "cable", "shift": [0, 0, 0]}]}]}
