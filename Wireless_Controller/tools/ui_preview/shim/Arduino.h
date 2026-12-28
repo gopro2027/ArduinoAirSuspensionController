@@ -44,6 +44,10 @@ int digitalRead(int pin);
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+// emscripten's musl already declares strlcpy, and not as static, so defining it again is a hard
+// error there. MSYS2/UCRT doesn't ship it, which is why the fallback exists at all.
+#ifndef __EMSCRIPTEN__
 static inline size_t strlcpy(char *dst, const char *src, size_t size)
 {
     size_t n = strlen(src);
@@ -55,6 +59,40 @@ static inline size_t strlcpy(char *dst, const char *src, size_t size)
     }
     return n;
 }
+#endif
+
+// The mirror image: itoa() is an Arduino/avr-libc extension that mingw happens to ship but musl
+// does not, so the wasm build has to supply it. Same contract as Arduino's -- fills `str` and
+// returns it -- and, as there, only base 10 treats the value as signed. Every call site in this UI
+// passes 10.
+#ifdef __EMSCRIPTEN__
+static inline char *itoa(int value, char *str, int base)
+{
+    char *p = str;
+    unsigned int mag = (unsigned int)value;
+    if (base == 10 && value < 0)
+    {
+        *p++ = '-';
+        mag = (unsigned int)(-(long)value); // via long, so INT_MIN doesn't overflow
+    }
+    char *const start = p;
+    do
+    {
+        const unsigned int d = mag % (unsigned int)base;
+        *p++ = (char)(d < 10 ? '0' + d : 'a' + (d - 10));
+        mag /= (unsigned int)base;
+    } while (mag);
+    *p = 0;
+    for (char *a = start, *b = p - 1; a < b; a++, b--)
+    {
+        const char t = *a;
+        *a = *b;
+        *b = t;
+    }
+    return str;
+}
+#endif
+
 #ifdef __cplusplus
 }
 
