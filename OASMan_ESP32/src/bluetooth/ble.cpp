@@ -126,6 +126,31 @@ static void sendRestToClient(BTOasPacket *packet, hci_con_handle_t client)
     }
 }
 
+static void disconnectClient(hci_con_handle_t client, const uint8_t *addr)
+{
+    if (isWifiClient(client))
+    {
+        wifiKickClient(client);
+    }
+    else if (!isBTDeviceARegisteredController(addr)) // BLE only: a Wi-Fi client's zeroed addr matches empty allow-list slots
+    {
+        gap_disconnect(client);
+    }
+    else
+    {
+        log_i("Client is a registered controller, not disconnecting: %s", bd_addr_to_str(addr));
+    }
+}
+
+// Wi-Fi is an open AP, so it gets one passkey guess per connection; BLE can retry until AUTH_TIMEOUT
+static void handleAuthFailed(hci_con_handle_t client)
+{
+    if (isWifiClient(client))
+    {
+        wifiKickClient(client);
+    }
+}
+
 // Based on this file: https://github.com/mo-thunderz/Esp32BlePart2/blob/main/Arduino/BLE_server_2characteristics/BLE_server_2characteristics.ino
 
 #define BLE_PUMP_TICK_MS 10 // send requests are re-issued every tick (was delay(10) between status notifies)
@@ -206,18 +231,7 @@ void checkConnectedClients()
                 // not authed, go ahead and disconnect
                 log_i("Client auth timed out... disconnecting: %i", (*iter).conn_id);
 
-                if (isWifiClient((*iter).conn_id))
-                {
-                    wifiKickClient((*iter).conn_id);
-                }
-                else if (!isBTDeviceARegisteredController((*iter).addr))
-                {
-                    gap_disconnect((*iter).conn_id);
-                }
-                else
-                {
-                    log_i("Client is a registered controller, not disconnecting: %s", bd_addr_to_str((*iter).addr));
-                }
+                disconnectClient((*iter).conn_id, (*iter).addr);
             }
             // remove
             iter = connectedClientTimer.erase(iter);
@@ -353,9 +367,9 @@ static void handleRestWrite(hci_con_handle_t con_handle, const uint8_t *buffer, 
                 ap->setBleAuthResult(AuthResult::AUTHRESULT_FAIL);
             }
             sendRestToClient(ap, con_handle);
-            if (isWifiClient(con_handle) && ap->getBleAuthResult() == AuthResult::AUTHRESULT_FAIL)
+            if (ap->getBleAuthResult() == AuthResult::AUTHRESULT_FAIL)
             {
-                wifiKickClient(con_handle); // open AP: one passkey guess per TCP connection
+                handleAuthFailed(con_handle);
             }
             //  memcpy(rest_characteristic_data, ap->tx(), BTOAS_PACKET_SIZE);
             //  att_server_notify_SAFE(con_handle, rest_characteristic_value_handle, rest_characteristic_data, BTOAS_PACKET_SIZE);
@@ -624,14 +638,7 @@ void transportClientConnected(uint16_t client)
 void transportReceive(uint16_t client, const BTOasPacket *packet)
 {
     runOnBtstackThread([&]() {
-        if (packet->cmd == BTOasIdentifier::WIFIVALVECONTROL) // stands in for BLE's VALVECONTROL characteristic
-        {
-            handleValveWrite(client, packet->args, sizeof(uint32_t));
-        }
-        else
-        {
-            handleRestWrite(client, (const uint8_t *)packet, BTOAS_PACKET_SIZE);
-        }
+        handleRestWrite(client, (const uint8_t *)packet, BTOAS_PACKET_SIZE);
     });
 }
 
@@ -725,6 +732,21 @@ static NotifySlot *notifySlotFor(hci_con_handle_t handle)
         freeSlot->handle = handle;
     }
     return freeSlot;
+}
+
+// Sends the current status_characteristic_data
+static void sendStatusToClient(hci_con_handle_t client)
+{
+    if (isWifiClient(client))
+    {
+        wifiQueueStatus(client, status_characteristic_data);
+        return;
+    }
+    NotifySlot *slot = notifySlotFor(client);
+    if (slot != nullptr)
+    {
+        slot->statusPending = true; // a client still pending from last round just gets this newer status
+    }
 }
 
 static void freeNotifySlot(hci_con_handle_t handle)
@@ -890,16 +912,7 @@ static void blePumpTick(btstack_timer_source_t *timer)
         memcpy(status_characteristic_data, statusPacket.tx(), BTOAS_PACKET_SIZE);
         for (hci_con_handle_t handle : authedClients)
         {
-            if (isWifiClient(handle))
-            {
-                wifiQueueStatus(handle, status_characteristic_data);
-                continue;
-            }
-            NotifySlot *slot = notifySlotFor(handle);
-            if (slot != nullptr)
-            {
-                slot->statusPending = true; // a client still pending from last round just gets this newer status
-            }
+            sendStatusToClient(handle);
         }
     }
 
@@ -1202,6 +1215,12 @@ void runReceivedPacket(hci_con_handle_t con_handle, BTOasPacket *packet)
         }
         break;
     }
+    case BTOasIdentifier::WIFIVALVECONTROL:
+        if (isWifiClient(con_handle)) // BLE clients must use the VALVECONTROL characteristic
+        {
+            handleValveWrite(con_handle, packet->args, sizeof(uint32_t));
+        }
+        break;
     }
 }
 

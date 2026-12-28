@@ -158,7 +158,7 @@ Rules:
 - While the last `WIFIVALVECONTROL` packet you sent was non-zero, send one at least every **250 ms**.
 - The manifold drops a connection after **3 s** without a complete packet, or **1 s** while it is holding a valve. Dropping closes every valve opened through the bitset.
 - Status is only pushed to a connection that has sent something in the last 1.5 s. If you stop pinging, status stops too.
-- `IDLE` and `WIFIVALVECONTROL` do **not** count as user activity. Every other command from an authenticated connection does: it resets the manifold's system-shutoff timer, the same as pressing a button on the controller. Don't send other commands on a timer. Use `IDLE` for the heartbeat.
+- `IDLE` does **not** count as user activity. Every other command from an authenticated connection does, including `WIFIVALVECONTROL`: it resets the manifold's system-shutoff timer, the same as pressing a button on the controller. Don't send other commands on a timer. Use `IDLE` for the heartbeat.
 
 ### Detecting a lost link
 
