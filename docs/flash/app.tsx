@@ -23,10 +23,12 @@ type DeviceGroup = "Manifold" | "Controller" | "Legacy";
 
 interface Device {
 	id: string;
+	firmwareId?: string; // asset prefix when it shares another device's firmware, defaults to id
 	name: string;
 	group: DeviceGroup;
 	desc?: string;
 	link?: string;
+	model?: string; // 3D printable case
 	img?: string; // product photo, relative to this page (see img/)
 }
 
@@ -87,14 +89,25 @@ const DEVICES: Device[] = [
 	},
 	{
 		id: "controller_ws1p75c",
-		name: '1.75" Round AMOLED Waveshare Controller',
+		name: '1.75" C Model Round AMOLED Waveshare Controller',
 		group: "Controller",
 		link: "https://www.waveshare.com/esp32-s3-touch-amoled-1.75c.htm",
 		img: "img/controller_ws1p75c.jpg",
 	},
+	{
+		id: "controller_ws1p75",
+		firmwareId: "controller_ws1p75c",
+		name: '1.75" Round AMOLED Waveshare Controller',
+		group: "Controller",
+		link: "https://www.waveshare.com/esp32-s3-touch-amoled-1.75.htm",
+		model: "https://github.com/gopro2027/ArduinoAirSuspensionController/blob/main/3d%20Prints/Waveshare%201.75%20Gauge%20Housing%2052mm.stl",
+		img: "img/controller_ws1p75.jpg",
+	},
 	{ id: "controller_cyd3p2", name: '3.2" CYD Capacitive Controller', group: "Legacy" },
 	{ id: "controller_cyd3p2_resistive", name: '3.2" CYD Resistive Controller', group: "Legacy" },
 ];
+
+const firmwareId = (d: Device) => d.firmwareId ?? d.id;
 
 const GROUP_META: Record<DeviceGroup, { label: string; note?: string }> = {
 	Manifold: { label: "Manifold" },
@@ -359,6 +372,17 @@ function DeviceStep({
 											Product page ↗
 										</a>
 									)}
+									{d.model && (
+										<a
+											className="device-link"
+											href={d.model}
+											target="_blank"
+											rel="noreferrer"
+											onClick={(e) => e.stopPropagation()}
+										>
+											3D printable gauge housing ↗
+										</a>
+									)}
 								</div>
 								<span className="device-chevron">
 									<Chevron />
@@ -395,7 +419,7 @@ function VersionStep({
 	// Releases that actually ship a firmware for this device.
 	const available = useMemo(() => {
 		if (!device) return [];
-		return releases.filter((r) => r.assets.some((a) => a.name === `${device.id}_firmware.bin`));
+		return releases.filter((r) => r.assets.some((a) => a.name === `${firmwareId(device)}_firmware.bin`));
 	}, [device, releases]);
 
 	useEffect(() => {
@@ -744,9 +768,9 @@ function App() {
 		return generate_manifest(
 			device.id,
 			release.name || release.tag,
-			getReleaseAsset(device.id, release.tag, "_bootloader.bin"),
-			getReleaseAsset(device.id, release.tag, "_partitions.bin"),
-			getReleaseAsset(device.id, release.tag, "_firmware.bin")
+			getReleaseAsset(firmwareId(device), release.tag, "_bootloader.bin"),
+			getReleaseAsset(firmwareId(device), release.tag, "_partitions.bin"),
+			getReleaseAsset(firmwareId(device), release.tag, "_firmware.bin")
 		);
 	}, [device, release]);
 

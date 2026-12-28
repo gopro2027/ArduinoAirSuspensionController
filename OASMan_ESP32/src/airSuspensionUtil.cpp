@@ -368,7 +368,7 @@ static void initPressureGoalWithStretch(byte wheelNum, int goal)
 
 void loadProfileAirUp(int profileIndex)
 {
-    if (profileIndex > MAX_PROFILE_COUNT)
+    if (profileIndex < 0 || profileIndex >= MAX_PROFILE_COUNT)
     {
         return;
     }

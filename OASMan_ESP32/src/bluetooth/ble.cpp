@@ -818,7 +818,11 @@ void runReceivedPacket(hci_con_handle_t con_handle, BTOasPacket *packet)
         break;
     case BTOasIdentifier::ASSIGNRECEPIENT: // ignore from server
         break;
-    case BTOasIdentifier::SAVECURRENTPRESSURESTOPROFILE: // add if (profileIndex > MAX_PROFILE_COUNT)
+    case BTOasIdentifier::SAVECURRENTPRESSURESTOPROFILE:
+        if (((SaveCurrentPressuresToProfilePacket *)packet)->getProfileIndex() < 0 || ((SaveCurrentPressuresToProfilePacket *)packet)->getProfileIndex() >= MAX_PROFILE_COUNT)
+        {
+            break;
+        }
         Serial.println("Calling Save Current Pressures To Profile!");
         savePressuresToProfile(((SaveCurrentPressuresToProfilePacket *)packet)->getProfileIndex(), getWheel(WHEEL_FRONT_PASSENGER)->getSelectedInputValue(), getWheel(WHEEL_REAR_PASSENGER)->getSelectedInputValue(), getWheel(WHEEL_FRONT_DRIVER)->getSelectedInputValue(), getWheel(WHEEL_REAR_DRIVER)->getSelectedInputValue());
         break;
@@ -861,6 +865,10 @@ void runReceivedPacket(hci_con_handle_t con_handle, BTOasPacket *packet)
         break;
     case BTOasIdentifier::PRESETREPORT:
     {
+        if (((PresetPacket *)packet)->getProfile() < 0 || ((PresetPacket *)packet)->getProfile() >= MAX_PROFILE_COUNT)
+        {
+            break;
+        }
         ProfileRaw p = readProfile(((PresetPacket *)packet)->getProfile());
         PresetPacket presetPacket(((PresetPacket *)packet)->getProfile(), p.pressure[WHEEL_FRONT_PASSENGER], p.pressure[WHEEL_REAR_PASSENGER], p.pressure[WHEEL_FRONT_DRIVER], p.pressure[WHEEL_REAR_DRIVER]);
         packetMover::sendRestPacket(&presetPacket, con_handle);

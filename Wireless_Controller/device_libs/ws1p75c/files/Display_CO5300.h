@@ -22,6 +22,8 @@
 #define EXAMPLE_PIN_NUM_LCD_DATA2  6
 #define EXAMPLE_PIN_NUM_LCD_DATA3  7
 #define EXAMPLE_PIN_NUM_LCD_RST    1
+/** LCD reset on the non-C 1.75 board. Only a test pad on the 1.75C, so both are always pulsed. */
+#define EXAMPLE_PIN_NUM_LCD_RST_NON_C 39
 /** Tearing-effect output, wired on this board but unused — partial strips do not tear here. */
 #define EXAMPLE_PIN_NUM_LCD_TE     13
 
