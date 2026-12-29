@@ -61,21 +61,26 @@ static inline size_t strlcpy(char *dst, const char *src, size_t size)
 }
 #endif
 
-// The mirror image: itoa() is an Arduino/avr-libc extension that mingw happens to ship but musl
-// does not, so the wasm build has to supply it. Same contract as Arduino's -- fills `str` and
-// returns it -- and, as there, only base 10 treats the value as signed. Every call site in this UI
-// passes 10.
+// The mirror image: itoa() is an Arduino/avr-libc extension, which mingw happens to ship and musl
+// does not, so the wasm build has to supply it. It is not standard C -- there is no portable
+// function to fall back on, and the alternative is editing seventeen firmware call sites, which
+// is a worse trade than one host-only definition.
+//
+// Base 10 is the only base this UI asks for, and printf already renders it correctly, INT_MIN
+// included. Hand-rolling that case is how the previous version of this shim got it wrong: it
+// negated through long, which is 32 bits under wasm32, so -(long)INT_MIN overflowed. Other bases
+// read the value as unsigned, as avr-libc does.
 #ifdef __EMSCRIPTEN__
 static inline char *itoa(int value, char *str, int base)
 {
-    char *p = str;
-    unsigned int mag = (unsigned int)value;
-    if (base == 10 && value < 0)
+    if (base == 10)
     {
-        *p++ = '-';
-        mag = (unsigned int)(-(long)value); // via long, so INT_MIN doesn't overflow
+        sprintf(str, "%d", value);
+        return str;
     }
-    char *const start = p;
+
+    unsigned int mag = (unsigned int)value;
+    char *p = str;
     do
     {
         const unsigned int d = mag % (unsigned int)base;
@@ -83,7 +88,7 @@ static inline char *itoa(int value, char *str, int base)
         mag /= (unsigned int)base;
     } while (mag);
     *p = 0;
-    for (char *a = start, *b = p - 1; a < b; a++, b--)
+    for (char *a = str, *b = p - 1; a < b; a++, b--)
     {
         const char t = *a;
         *a = *b;
