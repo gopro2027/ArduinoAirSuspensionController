@@ -27,10 +27,21 @@ void Set_Backlight(uint8_t light) { backlight = light; }
 void LCD_Init() {}
 void LCD_SetRotation(uint8_t r) { panelRotation = r; } // util.cpp's applyScreenRotation resizes the LVGL display itself
 void I2C_Init() {}
-float BAT_Get_Volts() { return 3.98f; }
+
+// The cell voltage the preview reports. On the device this is an ADC reading; here it is one
+// healthy mid-charge cell, so the status bar sits in its normal state rather than a warning one.
+static const float kPreviewBatteryVolts = 3.98f;
+float BAT_Get_Volts() { return kPreviewBatteryVolts; }
 
 // waveshare/waveshare.cpp
-static char voltsString[] = "3.98V";
+//
+// waveshare_loop() is not part of the preview build, so the string it would maintain is set here
+// instead. On the device that loop runs the cell voltage through a Li-ion discharge curve and
+// formats a PERCENTAGE -- "78%" -- never a voltage. statusbar.cpp reads the string back with
+// atoi() to choose the battery icon and its colour, so a string of any other shape parses as its
+// leading digits: "3.98V" came out as 3, which painted an empty red battery on a perfectly
+// healthy cell. kPreviewBatteryVolts interpolates to 78% on that curve.
+static char voltsString[] = "78%";
 char *getBatteryVoltageString() { return voltsString; }
 bool isBatteryCharging() { return false; }
 
