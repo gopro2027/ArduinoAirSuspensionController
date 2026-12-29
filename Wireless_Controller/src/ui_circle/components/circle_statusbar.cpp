@@ -93,6 +93,9 @@ void CircleStatusbarMini::refreshBattery()
         return;
 
     char *battStr = getBatteryVoltageString();
+    // Empty is "no reading yet", not 0% -- see Statusbar::updateBatteryStatus().
+    if (!battStr || !battStr[0])
+        return;
     int percent = atoi(battStr);
     bool charging = isBatteryCharging();
 

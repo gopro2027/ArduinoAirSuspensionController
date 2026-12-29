@@ -520,7 +520,9 @@ void Statusbar::updateBatteryStatus() {
     if (!batteryLabel || !batteryIcon) return;
 
     char* battStr = getBatteryVoltageString();
-    if (!battStr) return;
+    // Empty is "no reading yet", which atoi() cannot tell apart from 0%. Leave the widget as it
+    // is rather than paint a flat battery over missing data.
+    if (!battStr || !battStr[0]) return;
 
     // Only update labels when battery string actually changed
     bool textChanged = (strcmp(cachedBattStr, battStr) != 0);
