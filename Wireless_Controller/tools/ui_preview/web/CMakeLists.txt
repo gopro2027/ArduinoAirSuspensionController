@@ -53,6 +53,7 @@ add_executable(oasman-ui
   "${WC}/src/utils/touch_lib.cpp"
   "${WC}/src/waveshare/board_driver_util.cpp"
   "${WC}/src/custom_car_storage.cpp"
+  "${WC}/src/boot_button.cpp"
 )
 
 # Shim first, so its Arduino.h/WiFi.h/Preferences.h win over any real header of the same name.
@@ -91,7 +92,7 @@ target_link_options(oasman-ui PRIVATE
   -sENVIRONMENT=web
   -sALLOW_MEMORY_GROWTH=1
   -sINITIAL_MEMORY=33554432
-  -sEXPORTED_FUNCTIONS=_main,_oas_tick,_oas_pointer,_oas_width,_oas_height,_oas_framebuffer
+  -sEXPORTED_FUNCTIONS=_main,_oas_tick,_oas_pointer,_oas_button,_oas_width,_oas_height,_oas_framebuffer
   -sEXPORTED_RUNTIME_METHODS=HEAPU8
   -sFILESYSTEM=0
 )

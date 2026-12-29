@@ -23,3 +23,8 @@ extern bool touchDown;
 /** The display's current resolution. Not constant: rotating the UI swaps them. */
 int32_t dispW();
 int32_t dispH();
+
+/** The BOOT button, as the entry point drives it. host_services.cpp's digitalRead() answers from
+ *  this, so the real bootButtonFunctionality() sees a real press: tap to cycle presets, hold to
+ *  air up. */
+void previewSetBootButton(bool down);

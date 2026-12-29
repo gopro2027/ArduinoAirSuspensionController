@@ -7,7 +7,9 @@
 #include <vector>
 
 #include "NimBLEDevice.h"
+#include "boot_button.h"      // BootButtonPin, for digitalRead()
 #include "device_lib_exports.h"
+#include "preview_platform.h" // previewSetBootButton()
 
 HostSerial Serial;
 HostESP ESP;
@@ -16,7 +18,13 @@ HostWiFi WiFi;
 
 void delay(uint32_t) {}
 void pinMode(int, int) {}
-int digitalRead(int) { return HIGH; } // BOOT button released
+
+// The BOOT button. On the device the pin idles HIGH under a pull-up and is pulled LOW while the
+// button is held, so that is what digitalRead() reports here; bootButtonFunctionality() reads it
+// every loop and never learns it is not a pin.
+static bool bootButtonDown = false;
+void previewSetBootButton(bool down) { bootButtonDown = down; }
+int digitalRead(int pin) { return (pin == BootButtonPin && bootButtonDown) ? LOW : HIGH; }
 
 // ---------------------------------------------------------------- ws2p8 drivers
 

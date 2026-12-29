@@ -13,6 +13,7 @@
 #include <Arduino.h>
 #include <lvgl.h>
 
+#include "boot_button.h"
 #include "custom_car_storage.h"
 #include "device_lib_exports.h"
 #include "preview_platform.h"
@@ -62,6 +63,10 @@ extern "C"
      *  the heap grows, so the page must re-read it each frame rather than caching the view. */
     EMSCRIPTEN_KEEPALIVE uint8_t *oas_framebuffer(void) { return rgba; }
 
+    /** The BOOT button on the side of the case: tap to cycle presets, hold to air up. The page
+     *  reports the press; bootButtonFunctionality() decides what it means. */
+    EMSCRIPTEN_KEEPALIVE void oas_button(int down) { previewSetBootButton(down != 0); }
+
     /** A press, a drag or a release, in canvas coordinates. */
     EMSCRIPTEN_KEEPALIVE void oas_pointer(int x, int y, int down)
     {
@@ -96,6 +101,7 @@ extern "C"
             lv_tick_inc(5);
             if (g_now % 10 == 0)
                 simStep(g_now);
+            bootButtonFunctionality(); // loop() calls this every iteration, ahead of the UI
             screenLoop();
             dialogLoop();
             safetyModeMsgBoxCheck();
