@@ -66,6 +66,14 @@ py tools/ui_preview/to_png.py preview
 The program creates `preview/`, writes a `.ppm` per step (the last command turns them into `.png` plus `contact_sheet.png`), and exits non-zero if any scripted step can't find its widget. Add `--dump` to print every visible text, which helps when scripting new steps. Shims and the simulator live in `Wireless_Controller/tools/ui_preview/`.<br>
 <br>
 
+### Browser build of the UI (powers the website demo):
+The same UI compiled to WebAssembly instead of a Windows program. This is what the "Try oasman" demo on the website runs, so that demo is the firmware itself rather than a hand-written re-creation of it. It shares the shims, the simulated manifold and the display/touch wiring with the screenshot preview above; only the entry point differs (`tools/ui_preview/web/web_main.cpp`, which hands the frame loop to the page). Needs emscripten, or just Docker -- on Windows, Docker alone is enough. From `Wireless_Controller/`:
+```bash
+tools/ui_preview/web/build.sh
+```
+It writes `oasman-ui.mjs` and `oasman-ui.wasm` into `tools/ui_preview/web/build/dist/` and prints their sizes. The website fetches this repo and runs that script itself (`oasman-nextjs/scripts/build-lvgl-demo.mjs` in `gopro2027/gopro2027.github.io`), committing the result; a UI change here therefore reaches the demo when that rebuild runs, not automatically.<br>
+<br>
+
 <br>
 
 <!---

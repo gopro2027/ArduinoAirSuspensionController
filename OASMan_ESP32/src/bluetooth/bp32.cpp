@@ -5,6 +5,7 @@
 // http://retro.moe/unijoysticle2
 
 #include "bp32.h"
+#include "ble.h"
 
 //
 // README FIRST, README FIRST, README FIRST
@@ -35,6 +36,7 @@ struct OASMANJoystickState
 };
 // OASMANControllerData previousControllerData[BP32_MAX_GAMEPADS];
 OASMANJoystickState oasmanJoystickState[BP32_MAX_GAMEPADS];
+bool joystickLoop2(ControllerPtr ctl, bool right, bool allowed);
 
 // This callback gets called any time a new gamepad is connected.
 // Up to 4 gamepads can be connected at the same time.
@@ -68,6 +70,10 @@ void onConnectedController(ControllerPtr ctl)
     {
         Serial.println("CALLBACK: Controller connected, but could not found empty slot");
     }
+    if (getwifiApEnabled())
+    {
+        bleSetGamepadSniff(true); // an active gamepad link starves the Wi-Fi AP
+    }
 
     // controller paired, turn back off allow pairing
     bp32_setAllowNewConnections(false);
@@ -75,6 +81,10 @@ void onConnectedController(ControllerPtr ctl)
 
 void onDisconnectedController(ControllerPtr ctl)
 {
+    // close any valves this gamepad's sticks were holding open
+    joystickLoop2(ctl, false, false);
+    joystickLoop2(ctl, true, false);
+
     bool foundController = false;
 
     for (int i = 0; i < BP32_MAX_GAMEPADS; i++)

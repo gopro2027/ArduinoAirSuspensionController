@@ -8,6 +8,7 @@ import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:oasman_mobile/pages/popup/invalidkey.dart';
 import 'package:permission_handler/permission_handler.dart';
 import "dart:typed_data";
+import 'demo_manifold.dart';
 import 'models/appSettings.dart';
 
 /// OASMan BLE service UUID; filter scans to only show manifold devices.
@@ -62,6 +63,7 @@ class BTOasIdentifier {
   static const int RFCOMMAND = 37;
   static const int AUXILLARYOUTPUTCONTROL = 38;
   static const int CALIBRATEHEIGHTSENSORS = 39;
+  // 40 is WIFIVALVECONTROL, Wi-Fi only; over BLE use the VALVECONTROL characteristic
 }
 
 /// Which per-wheel height calibration point CALIBRATEHEIGHTSENSORS captures.
@@ -117,6 +119,7 @@ class ConfigFlagsBit {
   static const int CONFIG_AI_STATUS_ENABLED = 5; // retired: reserved on the wire, no longer used by app/manifold. Do not reuse.
   static const int CONFIG_SENSORLESS_LEVELING = 6;
   static const int CONFIG_EBRAKE_CONNECTED = 7;
+  static const int CONFIG_WIFI_AP_ENABLED = 8;
 }
 
 class BLEByte {
@@ -224,13 +227,13 @@ class BLEManager extends ChangeNotifier {
   void _scheduleReconnectScan() {
     _reconnectTimer?.cancel();
     if (!_autoReconnectEnabled) return;
-    if (connectedDevice != null) return;
+    if (isConnected()) return;
 
     final pairedId = globalSettings?.pairedManifoldId ?? '';
     if (pairedId.isEmpty) return;
 
     _reconnectTimer = Timer(const Duration(seconds: 5), () {
-      if (connectedDevice == null && _autoReconnectEnabled) {
+      if (!isConnected() && _autoReconnectEnabled) {
         debugPrint('Auto-reconnect: starting scan...');
         startScan();
       }
@@ -284,6 +287,9 @@ class BLEManager extends ChangeNotifier {
   /// isAnyWheelActive). Drives the "Adjusting" indicator, same as the
   /// Wireless_Controller status bar.
   bool adjustmentInProgress = false;
+  bool vehicleStable = false; // StatusPacketBittset.VEHICLE_STABLE
+  bool vehicleParked = false; // StatusPacketBittset.VEHICLE_PARKED
+  bool baselineMissing = false; // StatusPacketBittset.BASELINE_MISSING
   bool riseOnStart = false;
   bool maintainPressure = false;
   bool sensorlessLeveling = false;
@@ -291,6 +297,8 @@ class BLEManager extends ChangeNotifier {
   bool safetyMode = true;
   /// Mirrors ConfigFlagsBit::CONFIG_EBRAKE_CONNECTED.
   bool ebrakeConnected = false;
+  /// Mirrors ConfigFlagsBit::CONFIG_WIFI_AP_ENABLED (manifold Wi-Fi AP for the PSP client).
+  bool wifiApEnabled = false;
   /// Mirrors ConfigFlagsBit::CONFIG_HEIGHT_SENSOR_MODE (preserved on save).
   bool heightSensorMode = false;
   String bleBroadcastName = '';
@@ -415,6 +423,10 @@ class BLEManager extends ChangeNotifier {
 
   /// Valve control is a 4-byte little-endian uint32 (matches Wireless_Controller).
   Future<void> writeValveValue(int value) async {
+    if (_demo != null) {
+      _demo!.valves = value;
+      return;
+    }
     if (valveControlCharacteristic != null) {
       try {
         if (valveControlCharacteristic!.properties.write) {
@@ -465,11 +477,17 @@ class BLEManager extends ChangeNotifier {
   /// BLE scanning depends entirely on location permission *and* the system
   /// Location toggle - see [_diagnoseEmptyScan].
   Future<void> requestPermissions() async {
-    final statuses = await [
-      Permission.bluetoothScan,
-      Permission.bluetoothConnect,
-      Permission.location,
-    ].request();
+    final Map<Permission, PermissionStatus> statuses;
+    try {
+      statuses = await [
+        Permission.bluetoothScan,
+        Permission.bluetoothConnect,
+        Permission.location,
+      ].request();
+    } on PlatformException catch (e) {
+      debugPrint('Permission request skipped: $e'); // no activity when Android Auto started the app headless
+      return;
+    }
 
     statuses.forEach((permission, status) {
       debugPrint('Permission $permission -> $status');
@@ -592,7 +610,7 @@ class BLEManager extends ChangeNotifier {
   Future<void> startScan() async {
     await requestPermissions();
 
-    if (isScanning) return;
+    if (isScanning || demoMode) return;
 
     _scanSub?.cancel();
     _isScanningStateSub?.cancel();
@@ -681,6 +699,7 @@ class BLEManager extends ChangeNotifier {
       authenticated = false;
       await device.connect(autoConnect: false);
 
+      stopDemo();
       connectedDevice = device;
       notifyListeners();
 
@@ -723,6 +742,7 @@ class BLEManager extends ChangeNotifier {
       authenticated = false;
       await device.connect(autoConnect: false);
 
+      stopDemo();
       connectedDevice = device;
       notifyListeners();
 
@@ -1005,6 +1025,10 @@ class BLEManager extends ChangeNotifier {
 
   /// Send a command to the connected device
   Future<void> sendRestCommand(List<int> command) async {
+    if (_demo != null) {
+      _demo!.handleRest(command);
+      return;
+    }
     if (restCharacteristic != null) {
       try {
         if (restCharacteristic!.properties.write) {
@@ -1021,6 +1045,10 @@ class BLEManager extends ChangeNotifier {
   }
 
   Future<void> sendRestCommandString(List<int> address, String text) async {
+    if (_demo != null) {
+      _demo!.handleRest(address + utf8.encode(text));
+      return;
+    }
     if (restCharacteristic != null) {
       try {
         if (restCharacteristic!.properties.write) {
@@ -1092,6 +1120,9 @@ class BLEManager extends ChangeNotifier {
               (configFlagsBits & (1 << ConfigFlagsBit.CONFIG_SAFETY_MODE)) != 0;
           ebrakeConnected = (configFlagsBits &
                   (1 << ConfigFlagsBit.CONFIG_EBRAKE_CONNECTED)) !=
+              0;
+          wifiApEnabled = (configFlagsBits &
+                  (1 << ConfigFlagsBit.CONFIG_WIFI_AP_ENABLED)) !=
               0;
           heightSensorMode = (configFlagsBits &
                   (1 << ConfigFlagsBit.CONFIG_HEIGHT_SENSOR_MODE)) !=
@@ -1178,6 +1209,12 @@ class BLEManager extends ChangeNotifier {
     adjustmentInProgress =
         (statusBittset & (1 << StatusPacketBittset.ADJUSTMENT_IN_PROGRESS)) !=
             0;
+    vehicleStable =
+        (statusBittset & (1 << StatusPacketBittset.VEHICLE_STABLE)) != 0;
+    vehicleParked =
+        (statusBittset & (1 << StatusPacketBittset.VEHICLE_PARKED)) != 0;
+    baselineMissing =
+        (statusBittset & (1 << StatusPacketBittset.BASELINE_MISSING)) != 0;
   }
 
   void _handleIncomingData(List<int> data) {
@@ -1197,6 +1234,9 @@ class BLEManager extends ChangeNotifier {
       final prevVeh = vehicleOn;
       final prevEb = ebrakeOn;
       final prevAdjusting = adjustmentInProgress;
+      final prevStable = vehicleStable;
+      final prevParked = vehicleParked;
+      final prevBaselineMissing = baselineMissing;
       final prevAiLearn = aiLearnPercent;
       final prevVoltageText = vehicleVoltageText; // compare at 0.1V so mV jitter doesn't rebuild the UI
       final prevFl = pressureValues['frontLeft'];
@@ -1239,6 +1279,9 @@ class BLEManager extends ChangeNotifier {
           prevVeh != vehicleOn ||
           prevEb != ebrakeOn ||
           prevAdjusting != adjustmentInProgress ||
+          prevStable != vehicleStable ||
+          prevParked != vehicleParked ||
+          prevBaselineMissing != baselineMissing ||
           prevAiLearn != aiLearnPercent ||
           prevVoltageText != vehicleVoltageText ||
           prevFl != pressureValues['frontLeft'] ||
@@ -1275,7 +1318,51 @@ class BLEManager extends ChangeNotifier {
     ];
   }
 
-  bool isConnected() => connectedDevice != null;
+  bool isConnected() => connectedDevice != null || demoMode;
+
+  DemoManifold? _demo;
+  bool get demoMode => _demo != null;
+
+  /// Runs the whole app against a [DemoManifold] instead of a real one.
+  void startDemo() {
+    if (isConnected()) return;
+    if (isScanning) stopScan();
+    _demo = DemoManifold(
+      onStatus: _handleIncomingData,
+      onRest: (packet) => _handleIncomingRestData(packet, null),
+    );
+    bleBroadcastName = 'Demo';
+    _saveDemoMode(true);
+    _onConnectionCompleted();
+    notifyListeners();
+  }
+
+  void stopDemo() {
+    if (_demo == null) return;
+    _demo!.dispose();
+    _demo = null;
+    // Nothing from the demo may reach a real manifold: configRevision 0 blocks saving until it sends its own config.
+    valveControlValue = 0;
+    configRevision = 0;
+    _lastConfigArgs = null;
+    presetPressures = {};
+    pressureValues = {for (final key in pressureValues.keys) key: '-'};
+    vehicleOn = false;
+    adjustmentInProgress = false;
+    compressorOn = false;
+    manifoldBatteryMilliVolts = 0;
+    updateStatus = '';
+    bleBroadcastName = '';
+    _saveDemoMode(false);
+    notifyListeners();
+    _scheduleReconnectScan();
+  }
+
+  void _saveDemoMode(bool on) {
+    globalSettings?.demoMode = on;
+    SharedPreferences.getInstance()
+        .then((prefs) => prefs.setBool(AppSettings.demoModeKey, on));
+  }
 
   /// Call after mutating config fields from the UI so [Consumer]s rebuild.
   void refreshFromUi() => notifyListeners();
@@ -1292,6 +1379,9 @@ class BLEManager extends ChangeNotifier {
     if (safetyMode) bits |= (1 << ConfigFlagsBit.CONFIG_SAFETY_MODE);
     if (ebrakeConnected) {
       bits |= (1 << ConfigFlagsBit.CONFIG_EBRAKE_CONNECTED);
+    }
+    if (wifiApEnabled) {
+      bits |= (1 << ConfigFlagsBit.CONFIG_WIFI_AP_ENABLED);
     }
     if (heightSensorMode) {
       bits |= (1 << ConfigFlagsBit.CONFIG_HEIGHT_SENSOR_MODE);

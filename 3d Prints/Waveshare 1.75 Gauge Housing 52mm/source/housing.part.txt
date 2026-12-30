@@ -1,0 +1,116 @@
+partdown 3
+part "Gauge housing" {
+  material "ASA" (density: 1070 kg/m3)
+  color "#2b2d31"
+  made by print(walls: 4, infill: 40, supports: false)
+  or made by print(process: "SLS"), material "PA12"
+
+  // rough: pod bores vary, so print the test ring first
+  param body_d = 52 mm in 51..54 mm "Body diameter"
+  param glass_bore = 49.4 mm in 49.1..50 mm "Glass opening"
+  param head_d = 56 mm in 55..66 mm "Front head diameter"
+  // why: the USB plug and the ribbon's bend sit ahead of the pod, and set this length
+  param head_len = 16.3 mm in 16.3..24 mm "Head length ahead of the pod"
+  param pod_depth = 18 mm in 16..35 mm "Body depth inside the pod"
+  param recess = 0.5 mm in 0.2..2 mm "Glass set back from the lip"
+  param front_round = 2.6 mm in 0.5..2.7 mm "Front edge round"
+  param grip = 0.35 mm in 0..0.8 mm "Spring finger bump"
+  // why: the cable's sizes are unknown, so the user wanted open room here, but not the whole wall gone
+  param slot_w = 20 mm in 14..22 mm "Cable opening width"
+  param back_band = 11 mm in 8..16 mm "Closed band at the back"
+  param slot_top = 4 mm in 3.6..5 mm "Front lip above the cable opening"
+  param screw_d = 2.4 mm in 2.1..2.8 mm "M2 clearance hole"
+  param driver_d = 4.2 mm in 4..4.4 mm "Screw head channel"
+
+  // The board's glass face to the ends of its standoffs, from the maker's model
+  let standoff_depth = 11.15 mm
+  let seat_z = -(standoff_depth + recess)
+  let seat_thick = 2.5 mm
+  // why: the solid seat runs 0.8 into the column, or the two would barely touch
+  let head_z = seat_z - seat_thick - 0.8 mm
+  let depth = head_len + pod_depth
+  let posts = [[13.75 mm, -14.7 mm], [-13.75 mm, -14.7 mm], [0, 20.5 mm]]
+  let post_r = sqrt(13.75 mm * 13.75 mm + 14.7 mm * 14.7 mm)
+  let post_a = atan2(-14.7 mm, 13.75 mm)
+  let reach = body_d / 2 - 0.6 mm
+
+  // Straight-sided head with a rounded lip, and a flat shoulder that meets the pod's rim
+  let lip = 0.5 mm
+  let bore_r = glass_bore / 2
+  let head_r = head_d / 2
+  let body_r = body_d / 2
+  sketch shell_half on xz {
+    outline = path([bore_r, -lip], arc([bore_r + lip, 0], radius: lip, way: cw), line([head_r - front_round, 0]), arc([head_r, -front_round], radius: front_round, way: cw), line([head_r, 0.8 mm - head_len]), line([head_r - 0.8 mm, -head_len]), line([body_r, -head_len]), line([body_r, 0.6 mm - depth]), line([body_r - 0.6 mm, -depth]), line([bore_r, -depth]))
+  }
+  can = revolve(shell_half, axis: y)
+
+  // Slim seats that pass between the header and the battery and speaker sockets
+  sketch seat_plan on xy(seat_z) {
+    disc = circle(d: body_d - 0.8 mm)
+    a = slot(from: posts[0], to: [reach * cos(post_a), reach * sin(post_a)], width: 4.4 mm)
+    b = slot(from: posts[1], to: [-reach * cos(post_a), reach * sin(post_a)], width: 4.4 mm)
+    c = slot(from: posts[2], to: [0, reach], width: 4.4 mm)
+    outline = (a + b + c) & disc
+  }
+  seats = extrude(seat_plan, seat_thick, down: true)
+
+  // Screw columns run to the bed, so the seats need no support
+  sketch column_plan on xy(seat_z - seat_thick) {
+    disc = circle(d: body_d - 0.8 mm)
+    a = slot(from: posts[0], to: [reach * cos(post_a), reach * sin(post_a)], width: 6 mm)
+    b = slot(from: posts[1], to: [-reach * cos(post_a), reach * sin(post_a)], width: 6 mm)
+    c = slot(from: posts[2], to: [0, reach], width: 6 mm)
+    outline = (a + b + c) & disc
+  }
+  columns = extrude(column_plan, depth + seat_z - seat_thick, down: true)
+
+  // Screws go in from behind, down the channels
+  sketch screw_plan on xy(1 mm) { dots = repeat(circle(d: screw_d), at: posts) }
+  screw_holes = cut(screw_plan)
+  sketch driver_plan on xy(head_z) { dots = repeat(circle(d: driver_d), at: posts) }
+  driver_channels = cut(driver_plan, depth: depth)
+
+  // Long opening from the USB port to past the pod's face. The far end of the cable goes in here, turns, and leaves by the back
+  let slot_len = depth - slot_top - back_band
+  sketch usb_plan on yz(-15 mm) {
+    outline = rect(slot_w, slot_len, center: [0, -slot_top - slot_len / 2], corner: 3 mm)
+  }
+  cable_slot = cut(usb_plan, depth: 20 mm)
+
+  // Ribs inside the wall stiffen both sides of the opening, clear of the cable's path. They run to the bed, so need no support
+  sketch rib_plan on xy(-13 mm) {
+    ring = circle(r: body_r - 0.4 mm) - circle(r: bore_r - 2.3 mm)
+    upper = rect(7.5 mm, 3 mm, center: [-23.25 mm, slot_w / 2 + 1.5 mm])
+    lower = rect(9 mm, 6 mm, center: [-22.5 mm, -slot_w / 2 - 3 mm])
+    outline = ring & (upper + lower)
+  }
+  slot_ribs = extrude(rib_plan, depth - 13 mm, down: true)
+
+  // why: the user wants plain walls at the SD card and buttons. Reach the card, BOOT and PWR with the board out of the housing
+
+  // Three springy tabs hold the can in the pod
+  // why: spaced unevenly to stay clear of the cable opening and the screw columns
+  let bump_z = 3.5 mm - depth
+  let bump_shape = formula(r, is: polygon([[r - 0.5 mm, bump_z - 1.5 mm], [r, bump_z - 1.5 mm], [r + grip, bump_z - 0.4 mm], [r + grip, bump_z + 0.4 mm], [r, bump_z + 1.5 mm], [r - 0.5 mm, bump_z + 1.5 mm]]))
+  frame tab_a = place(origin: [0, 0, 0], z: [sin(-77 deg), -cos(-77 deg), 0], x: [cos(-77 deg), sin(-77 deg), 0])
+  sketch bump_a_half on tab_a { outline = bump_shape(body_d / 2) }
+  bump_a = revolve(bump_a_half, axis: y, angle: 26 deg)
+  frame tab_b = place(origin: [0, 0, 0], z: [sin(38 deg), -cos(38 deg), 0], x: [cos(38 deg), sin(38 deg), 0])
+  sketch bump_b_half on tab_b { outline = bump_shape(body_d / 2) }
+  bump_b = revolve(bump_b_half, axis: y, angle: 26 deg)
+  frame tab_c = place(origin: [0, 0, 0], z: [sin(139 deg), -cos(139 deg), 0], x: [cos(139 deg), sin(139 deg), 0])
+  sketch bump_c_half on tab_c { outline = bump_shape(body_d / 2) }
+  bump_c = revolve(bump_c_half, axis: y, angle: 26 deg)
+  sketch slit_plan on xy(-head_len - 4 mm) {
+    one = rect(6 mm, 1.2 mm, center: [body_d / 2, 0])
+    outline = turn(one, -106 deg) + turn(one, -74 deg) + turn(one, 9 deg) + turn(one, 41 deg) + turn(one, 110 deg) + turn(one, 142 deg)
+  }
+  slits = cut(slit_plan, depth: depth)
+
+  frame print_bed = place(origin: [0, 0, -depth], z: [0, 0, -1])
+  frame centre = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+  frame board_seat = place(origin: [0, 0, -recess], z: [0, 0, 1], x: [1, 0, 0])
+  frame screw_a = place(origin: [13.75 mm, -14.7 mm, head_z], z: [0, 0, -1])
+  frame screw_b = place(origin: [-13.75 mm, -14.7 mm, head_z], z: [0, 0, -1])
+  frame screw_c = place(origin: [0, 20.5 mm, head_z], z: [0, 0, -1])
+}

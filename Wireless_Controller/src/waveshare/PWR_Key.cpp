@@ -131,7 +131,7 @@ void onWakeup()
     }
 }
 
-void Fall_Asleep(void)
+__attribute__((weak)) void Fall_Asleep(void)
 {
     log_i("Falling asleep");
     disconnect(false); // disconnect from any BLE connections
@@ -145,7 +145,7 @@ void Fall_Asleep(void)
     onWakeup();
 }
 
-void Shutdown(void)
+__attribute__((weak)) void Shutdown(void)
 {
     log_i("Shutting down");
     // Turn off UI/backlight, drop the power latch

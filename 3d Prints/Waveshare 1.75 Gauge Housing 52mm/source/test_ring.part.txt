@@ -1,0 +1,19 @@
+partdown 3
+part "Test ring" {
+  use housing = part("housing.part")
+  material "ASA" (density: 1070 kg/m3)
+  color "#d97757"
+  made by print(walls: 4, infill: 40, supports: false)
+  param height = 9 mm in 7..15 mm "Ring height"
+  let flange = 3 mm
+  let bore_r = housing.glass_bore / 2
+  let head_r = housing.head_d / 2
+  let body_r = housing.body_d / 2
+  // Same body, head diameter and glass opening as the housing
+  sketch half_section on xz {
+    outline = polygon([[bore_r, 0], [head_r - 0.6 mm, 0], [head_r, -0.6 mm], [head_r, 0.8 mm - flange], [head_r - 0.8 mm, -flange], [body_r, -flange], [body_r, 0.6 mm - height], [body_r - 0.6 mm, -height], [bore_r, -height]])
+  }
+  ring_body = revolve(half_section, axis: y)
+  frame print_bed = place(origin: [0, 0, -height], z: [0, 0, -1])
+  frame centre = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

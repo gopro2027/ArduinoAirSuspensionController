@@ -46,9 +46,16 @@ void waveshare_loop()
         pwr_next = now + 100; // 100 ms period → Device_*_Time in 0.1s units
     }
 
+    // A flag rather than a backdated t: "millis() - t > period" is wrap-safe, and seeding t with
+    // a value in the past would give that up. Without this the first sample lands two seconds
+    // after boot, leaving voltsString empty until then -- and the status bars read an empty
+    // string through atoi() as 0, drawing a flat red battery beside the "100%" the label was
+    // created with. BAT_Init() has already run by the time we get here.
     static uint32_t t = 0;
-    if (millis() - t > 2000)
+    static bool sampled = false;
+    if (!sampled || millis() - t > 2000)
     {
+        sampled = true;
         t = millis();
         float volt = BAT_Get_Volts();
         log_i("Vbat=%.3f", volt);
