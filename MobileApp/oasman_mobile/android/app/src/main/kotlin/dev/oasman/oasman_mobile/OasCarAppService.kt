@@ -86,9 +86,14 @@ class PresetsScreen(carContext: CarContext) : Screen(carContext) {
         val status = Row.Builder().setTitle(state["status"] as? String ?: "Starting…")
         (state["pressures"] as? String)?.let { status.addText(it) }
         (state["tank"] as? String)?.let { status.addText(it) }
-        if (state["connected"] != true) {
-            status.addText("Tap to reconnect")
-            status.setOnClickListener { callApp(carContext, "reconnect", null, "Searching for manifold…") }
+        if (state["connected"] == false) {
+            if (state["paired"] == true) {
+                status.addText("Tap to reconnect")
+                status.setOnClickListener { callApp(carContext, "reconnect", null, "Searching for manifold…") }
+            } else {
+                // Play rule VI-1: anything that sends the driver to the phone must say only when it's safe.
+                status.addText("Only when safely parked, pair one in the phone app")
+            }
         }
         val list = ItemList.Builder().addItem(status.build())
         for (preset in 1..5) {

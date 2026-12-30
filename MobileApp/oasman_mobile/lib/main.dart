@@ -29,6 +29,7 @@ void main() async {
   // Outside the widget tree so BLE also runs when Android Auto starts the app headless.
   await loadGlobalSettings();
   final bleManager = BLEManager()..enableAutoReconnect();
+  if (globalSettings!.demoMode) bleManager.startDemo();
   CarBridge(bleManager);
 
   runApp(

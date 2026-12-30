@@ -54,6 +54,7 @@ add_executable(oasman-ui
   "${WC}/src/waveshare/board_driver_util.cpp"
   "${WC}/src/custom_car_storage.cpp"
   "${WC}/src/boot_button.cpp"
+  "${WC}/src/waveshare/PWR_Key.cpp"
 )
 
 # Shim first, so its Arduino.h/WiFi.h/Preferences.h win over any real header of the same name.

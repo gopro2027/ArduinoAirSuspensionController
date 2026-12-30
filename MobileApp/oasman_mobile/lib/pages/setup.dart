@@ -574,12 +574,12 @@ class SettingsPageState extends State<SettingsPage> {
         TextEditingController(text: globalSettings!.passkeyText);
     final bm = bleManager;
     final broadcastInitial =
-        bm.connectedDevice != null && bm.bleBroadcastName.isNotEmpty
+        bm.isConnected() && bm.bleBroadcastName.isNotEmpty
             ? bm.bleBroadcastName
             : '';
     broadcastController = TextEditingController(text: broadcastInitial);
     shutdownTimeController = TextEditingController(
-        text: bm.connectedDevice != null
+        text: bm.isConnected()
             ? bm.systemShutoffTimeM.toString()
             : '0');
     minPressureController = TextEditingController();
@@ -594,17 +594,17 @@ class SettingsPageState extends State<SettingsPage> {
     wifiPassController =
         TextEditingController(text: prefs.getString('_wifiPass') ?? '');
     auxPulseDurationController = TextEditingController(
-      text: bm.connectedDevice != null
+      text: bm.isConnected()
           ? bm.auxPulseDuration.toString()
           : '1',
     );
     auxIntervalCyclesController = TextEditingController(
-      text: bm.connectedDevice != null
+      text: bm.isConnected()
           ? bm.auxIntervalCycles.toString()
           : '0',
     );
 
-    if (bm.connectedDevice != null) {
+    if (bm.isConnected()) {
       _lastSyncedConfigRevision = bm.configRevision;
       bagMaxController.text = bm.bagMaxPressure.toString();
       pressureSensorRatingController.text = bm.pressureSensorMax.toString();
@@ -1340,7 +1340,7 @@ class SettingsPageState extends State<SettingsPage> {
                 // matching updateLevelModeOptionsVisibility() on the controller.
                 Selector<BLEManager, (bool, bool)>(
                   selector: (_, m) =>
-                      (m.connectedDevice != null, m.heightSensorMode),
+                      (m.isConnected(), m.heightSensorMode),
                   builder: (context, sel, _) {
                     final (hasDevice, heightSensorMode) = sel;
                     if (!hasDevice) return const SizedBox.shrink();

@@ -68,7 +68,7 @@ class _ButtonsPageState extends State<ButtonsPage> with WidgetsBindingObserver {
 
         return Column(
           children: [
-            if (!connected)
+            if (!connected || bleManager.demoMode)
               Container(
                 color: Colors.black87,
                 padding:
@@ -78,17 +78,22 @@ class _ButtonsPageState extends State<ButtonsPage> with WidgetsBindingObserver {
                     const Icon(Icons.bluetooth_disabled,
                         color: Colors.white54, size: 18),
                     const SizedBox(width: 8),
-                    const Expanded(
+                    Expanded(
                       child: Text(
-                        'Connect a manifold to control',
-                        style: TextStyle(color: Colors.white70, fontSize: 13),
+                        connected
+                            ? 'Demo mode, no manifold connected'
+                            : 'Connect a manifold to control',
+                        style: const TextStyle(
+                            color: Colors.white70, fontSize: 13),
                       ),
                     ),
                     TextButton(
-                      onPressed: () => showDialog(
-                          context: context,
-                          builder: (_) => const BluetoothPopup()),
-                      child: Text('Connect',
+                      onPressed: connected
+                          ? bleManager.stopDemo
+                          : () => showDialog(
+                              context: context,
+                              builder: (_) => const BluetoothPopup()),
+                      child: Text(connected ? 'Exit demo' : 'Connect',
                           style: TextStyle(color: AppTheme.accent(context))),
                     ),
                   ],
@@ -278,7 +283,7 @@ class _ButtonsPageState extends State<ButtonsPage> with WidgetsBindingObserver {
   Widget _buildPresetsBar(
       BuildContext context, BLEManager bleManager, double scale) {
     final canUsePresetActions =
-        bleManager.connectedDevice != null && _selectedPreset >= 1;
+        bleManager.isConnected() && _selectedPreset >= 1;
 
     // Portrait keeps the original stacked layout. Landscape moves Save/Load to
     // a left sidebar, mirroring the Wireless_Controller's landscape presets
@@ -402,7 +407,7 @@ class _ButtonsPageState extends State<ButtonsPage> with WidgetsBindingObserver {
   }
 
   void _onPresetTapped(BuildContext context, int presetNum) {
-    if (bleManager.connectedDevice == null) {
+    if (!bleManager.isConnected()) {
       showDialog(
         context: context,
         builder: (_) => const NoBluetoothPopup(),
@@ -424,7 +429,7 @@ class _ButtonsPageState extends State<ButtonsPage> with WidgetsBindingObserver {
   }
 
   void _confirmLoadPreset(BuildContext context) {
-    if (bleManager.connectedDevice == null || _selectedPreset < 1) return;
+    if (!bleManager.isConnected() || _selectedPreset < 1) return;
     if (_rejectIfDriveLocked(context)) return;
     if (_selectedPreset == 1) {
       showDialog<bool>(
@@ -456,7 +461,7 @@ class _ButtonsPageState extends State<ButtonsPage> with WidgetsBindingObserver {
   /// Overwrites a stored preset, so confirm first - the Wireless_Controller
   /// guards its Save button the same way.
   void _confirmSavePreset(BuildContext context) {
-    if (bleManager.connectedDevice == null || _selectedPreset < 1) return;
+    if (!bleManager.isConnected() || _selectedPreset < 1) return;
     showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -478,7 +483,7 @@ class _ButtonsPageState extends State<ButtonsPage> with WidgetsBindingObserver {
   }
 
   void _saveSelectedPreset() {
-    if (bleManager.connectedDevice == null || _selectedPreset < 1) return;
+    if (!bleManager.isConnected() || _selectedPreset < 1) return;
     bleManager.sendRestCommand(bleManager.buildRestPacket(
         BTOasIdentifier.SAVECURRENTPRESSURESTOPROFILE,
         [BLEInt(_selectedPreset - 1)]));
@@ -533,7 +538,7 @@ class _ButtonsPageState extends State<ButtonsPage> with WidgetsBindingObserver {
 
   void openValve(BuildContext context, int bit) {
     if (_rejectIfDriveLocked(context)) return;
-    if (bleManager.connectedDevice != null) {
+    if (bleManager.isConnected()) {
       bleManager.setValveBit(bit);
     } else {
       showDialog(
@@ -545,7 +550,7 @@ class _ButtonsPageState extends State<ButtonsPage> with WidgetsBindingObserver {
 
   void openValvesMask(BuildContext context, int mask) {
     if (_rejectIfDriveLocked(context)) return;
-    if (bleManager.connectedDevice != null) {
+    if (bleManager.isConnected()) {
       bleManager.setValveMask(mask);
     } else {
       showDialog(
@@ -564,7 +569,7 @@ class _ButtonsPageState extends State<ButtonsPage> with WidgetsBindingObserver {
   }
 
   void closeValveMask(int mask) {
-    if (bleManager.connectedDevice != null) {
+    if (bleManager.isConnected()) {
       bleManager.unsetValveMask(mask);
     }
   }
@@ -573,7 +578,7 @@ class _ButtonsPageState extends State<ButtonsPage> with WidgetsBindingObserver {
   /// page, app backgrounded) rather than for ordinary button releases - the
   /// manifold does not close valves on its own if the link drops.
   void closeAllValves() {
-    if (bleManager.connectedDevice != null) {
+    if (bleManager.isConnected()) {
       bleManager.closeValves();
     }
   }

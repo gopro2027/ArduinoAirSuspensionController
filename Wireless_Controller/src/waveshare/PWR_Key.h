@@ -20,9 +20,16 @@
 void PWR_Init(void);
 void PWR_Loop(void);
 
-// Optional lifecycle hooks (override in your app if you want custom behavior)
+// Optional lifecycle hooks. Both definitions are weak, so an app that cannot use the real ones
+// can supply its own. The host UI preview does: a wasm module has no light sleep to block in and
+// no deep sleep to reboot out of, so it records the decision and lets the page act on it.
 void Fall_Asleep(void);
 void Shutdown(void);
+
+// The wake path, which on hardware runs when esp_light_sleep_start() returns. Exposed for the
+// same reason: the preview never blocks in Fall_Asleep(), so the key press that would have woken
+// the chip calls this instead.
+void onWakeup(void);
 
  
 #endif
