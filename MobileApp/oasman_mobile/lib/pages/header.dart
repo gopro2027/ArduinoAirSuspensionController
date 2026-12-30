@@ -45,7 +45,7 @@ class Header extends StatelessWidget {
                       },
                       child: Icon(
                         Icons.bluetooth,
-                        color: bleManager.connectedDevice != null
+                        color: bleManager.isConnected()
                             ? Colors.green
                             : Colors.pink,
                         size: iconSize,
