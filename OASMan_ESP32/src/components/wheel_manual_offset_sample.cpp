@@ -5,7 +5,7 @@
 // active; skipped while a goal routine runs (it collects its own). See AI_TRAINING.md.
 void Wheel::captureManualOffsetSample()
 {
-    if (flagStartPressureGoalRoutine[thisWheelNum].load())
+    if (flagStartPressureGoalRoutine.load())
     {
         manualValveWasOpen = false;
         manualSettleUntil = 0;

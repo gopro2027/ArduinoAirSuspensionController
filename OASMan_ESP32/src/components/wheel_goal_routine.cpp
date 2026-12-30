@@ -30,9 +30,9 @@ bool Wheel::initPressureGoal(int newPressure, bool onlyAirUp, std::function<void
         if (pressureDif < 0 || !tankIsLowerThanBag)
         {
             wheelThreadLock();
-            if (flagStartPressureGoalRoutine[thisWheelNum].load())
+            if (flagStartPressureGoalRoutine.load())
             {
-                flagAbortPressureGoalRoutine[thisWheelNum] = true; // abort the running routine so it restarts on the new goal
+                flagAbortPressureGoalRoutine = true; // abort the running routine so it restarts on the new goal
             }
             this->pressureGoal = newPressure;
             this->routineStartTime = millis();
@@ -40,7 +40,7 @@ bool Wheel::initPressureGoal(int newPressure, bool onlyAirUp, std::function<void
             this->onPressureGoalComplete = onComplete;
             this->directlySetPressure = (byte)newPressure; // the user's goal is the maintain target, even if the routine lands short
             this->slBaselineCaptured = true;
-            flagStartPressureGoalRoutine[thisWheelNum] = true;
+            flagStartPressureGoalRoutine = true;
             wheelThreadUnlock();
             return true;
         }
@@ -138,7 +138,7 @@ bool Wheel::achieveFineGoal()
 
     for (;;)
     {
-        if (millis() > this->routineStartTime + ROUTINE_TIMEOUT_MS || flagAbortPressureGoalRoutine[thisWheelNum].load())
+        if (millis() > this->routineStartTime + ROUTINE_TIMEOUT_MS || flagAbortPressureGoalRoutine.load())
         {
             return false;
         }
@@ -211,7 +211,7 @@ bool Wheel::achieveFineGoal()
 // achieveFineGoal for the exact landing. Both modes learn and predict through the same 4 models -- the
 // stored samples just hold height % instead of psi while in level mode. Full design: AI_TRAINING.md.
 void Wheel::goalRoutine() {
-    if (flagStartPressureGoalRoutine[thisWheelNum].load())
+    if (flagStartPressureGoalRoutine.load())
     {
         delay(100); // wait for all threads to sync on first call
 
@@ -229,7 +229,7 @@ void Wheel::goalRoutine() {
             const ModeTuning modeTune = getModeTuning(heightMode);
 
             // 10 second timeout in case the tank doesn't have enough air, a sensor is stuck, etc.
-            if (millis() > this->routineStartTime + ROUTINE_TIMEOUT_MS || flagAbortPressureGoalRoutine[thisWheelNum].load())
+            if (millis() > this->routineStartTime + ROUTINE_TIMEOUT_MS || flagAbortPressureGoalRoutine.load())
             {
                 break;
             }
@@ -331,7 +331,7 @@ void Wheel::goalRoutine() {
         // Rendezvous: every active corner has finished the main routine and closed its valves -> all idle.
         // Only sync up if we aren't being qued to abort though, because for example if 3 corners are aborting and one isn't, we don't want those 3 that are aborting to wait up here for 6 seconds while the one that didn't have flagAbortPressureGoalRoutine set never finishes.
         // So this check here ensures that an aborted thread is given the fast pass through and does not trigger hit sync barriers.
-        if (!flagAbortPressureGoalRoutine[thisWheelNum].load())
+        if (!flagAbortPressureGoalRoutine.load())
         {
             goalSyncBarrier(GOAL_SYNC_BARRIER_TIMEOUT_MS);
         }
@@ -341,7 +341,7 @@ void Wheel::goalRoutine() {
         // re-read and re-correct for FINAL_RECHECK_ROUNDS synchronized rounds (a barrier per round keeps the
         // reads clean). See AI_TRAINING.md.
         const ModeTuning modeTune = getModeTuning(getheightSensorMode());
-        for (int rc = 0; rc < FINAL_RECHECK_ROUNDS && !flagAbortPressureGoalRoutine[thisWheelNum].load(); rc++)
+        for (int rc = 0; rc < FINAL_RECHECK_ROUNDS && !flagAbortPressureGoalRoutine.load(); rc++)
         {
             double trueVal = this->waitForStableReading(modeTune.settleBand);
             if (abs(this->pressureGoal - (int)lround(trueVal)) > modeTune.deadband)
@@ -361,9 +361,9 @@ void Wheel::goalRoutine() {
 
         std::function<void()> cb = nullptr;
         wheelThreadLock();
-        if (!flagAbortPressureGoalRoutine[thisWheelNum].exchange(false)) // aborted: leave the start flag set so the next loop restarts on the new goal
+        if (!flagAbortPressureGoalRoutine.exchange(false)) // aborted: leave the start flag set so the next loop restarts on the new goal
         {
-            flagStartPressureGoalRoutine[thisWheelNum] = false;
+            flagStartPressureGoalRoutine = false;
             cb.swap(this->onPressureGoalComplete);
         }
         wheelThreadUnlock();

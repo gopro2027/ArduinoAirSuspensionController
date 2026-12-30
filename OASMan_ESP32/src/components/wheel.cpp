@@ -1,9 +1,6 @@
 #include "wheel.h"
 #include "manifold.h"
 
-std::atomic<bool> Wheel::flagStartPressureGoalRoutine[NUM_WHEEL_THREADS];
-std::atomic<bool> Wheel::flagAbortPressureGoalRoutine[NUM_WHEEL_THREADS];
-
 Wheel::Wheel() {}
 
 Wheel::Wheel(int solenoidInPin, int solenoidOutPin, InputType *pressurePin, InputType *levelSensorPin, byte thisWheelNum)
@@ -16,9 +13,6 @@ Wheel::Wheel(int solenoidInPin, int solenoidOutPin, InputType *pressurePin, Inpu
     this->pressureValue = 0;
     this->pressureGoal = 0;
     this->routineStartTime = 0;
-    // this->flagStartPressureGoalRoutine = false;
-    flagStartPressureGoalRoutine[thisWheelNum] = false;
-    flagAbortPressureGoalRoutine[thisWheelNum] = false;
 }
 
 Solenoid *Wheel::getInSolenoid()
@@ -99,7 +93,7 @@ float Wheel::getSelectedInputValue()
 
 bool Wheel::isActive()
 {
-    return getInSolenoid()->isOpen() || getOutSolenoid()->isOpen() || flagStartPressureGoalRoutine[thisWheelNum].load();
+    return getInSolenoid()->isOpen() || getOutSolenoid()->isOpen() || flagStartPressureGoalRoutine.load();
 }
 
 void Wheel::loop()

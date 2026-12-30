@@ -14,8 +14,6 @@
 #include "pressure_sensor.h"
 #include "../aiPressureUtil.h" // getPredictedBagPressure / recordLearnSample
 
-#define NUM_WHEEL_THREADS 4
-
 class Wheel
 {
 private:
@@ -30,12 +28,11 @@ private:
     int s_AirIn;
     int s_AirOut;
 
-    static std::atomic<bool> flagStartPressureGoalRoutine[NUM_WHEEL_THREADS];
-    static std::atomic<bool> flagAbortPressureGoalRoutine[NUM_WHEEL_THREADS]; // set when a new goal replaces a running routine
-
     float readLevelSensorNormalized();
 
     // wheel_goal_routine.cpp
+    std::atomic<bool> flagStartPressureGoalRoutine{false};
+    std::atomic<bool> flagAbortPressureGoalRoutine{false}; // set when a new goal replaces a running routine
     byte pressureGoal;
     unsigned long routineStartTime;
     bool onlyAirUp = false;
