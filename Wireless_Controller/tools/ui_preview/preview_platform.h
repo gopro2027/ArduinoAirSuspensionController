@@ -24,6 +24,26 @@ extern bool touchDown;
 int32_t dispW();
 int32_t dispH();
 
+/** The power key, as the entry point drives it. PWR_Loop() reads it through
+ *  power_key_pressed(), so the real logic decides what a press means: a short one sleeps, a hold
+ *  past a second dims the panel as a warning and shuts down on release.
+ *
+ *  A press while asleep runs the firmware's own onWakeup(), which is what light sleep returning
+ *  would have done on the device. */
+void previewSetPowerKey(bool down);
+
+/** What the firmware's power code has decided: 0 running, 1 asleep, 2 shut down.
+ *
+ *  The preview cannot halt the CPU or drop the rails, so this is how the decision leaves the
+ *  firmware. A host should blank the panel for either non-zero state, and treat the next press
+ *  after a shutdown as a reboot -- which is what waking from deep sleep is on the device. */
+int previewPowerState(void);
+
+/** The panel backlight, 0..100 like Set_Backlight()'s own argument, as it was last left. The screen's brightness setting
+ *  and the power code's dim-then-off both run through it, so a host that scales its output by
+ *  this shows what the device shows. */
+uint8_t previewBacklight(void);
+
 /** The BOOT button, as the entry point drives it. host_services.cpp's digitalRead() answers from
  *  this, so the real bootButtonFunctionality() sees a real press: tap to cycle presets, hold to
  *  air up. */

@@ -23,6 +23,16 @@ void LCD_SetRotation(uint8_t rotation);
 void I2C_Init(void);
 float BAT_Get_Volts(void);
 
+// Power key and latch, as PWR_Key.cpp reaches them. On a ws2p8 these sit on the board's power
+// management; host_services.cpp answers them from previewSetPowerKey().
+void power_key_setup(void);
+bool power_key_pressed(void);
+void power_latch_on(void);
+void power_latch_off(void);
+void power_enable_wakeup_lightsleep(void);
+void power_disable_wakeup_lightsleep(void);
+void power_enable_wakeup_deepsleep(void);
+
 struct touch_and_screen
 {
     lv_indev_t *touch;

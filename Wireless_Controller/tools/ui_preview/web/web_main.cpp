@@ -21,12 +21,45 @@
 #include "ui/ui.h"
 #include "utils/touch_lib.h"
 #include "utils/util.h"
+#include "waveshare/PWR_Key.h"
 #include "waveshare/board_driver_util.h"
 
 // Virtual clock, same as the scripted preview: the UI only ever sees time we hand it, so a stalled
 // tab resumes mid-animation instead of jumping.
 static uint32_t g_now = 0;
 uint32_t millis() { return g_now; }
+
+/** How long the OASMan logo stays up before the UI replaces it.
+ *
+ *  On the device this is not a delay at all: applyRotationAndShowSplashScreen() puts the logo up
+ *  and the ESP32 then spends about half a second building the screens behind it, which is how long
+ *  you see it for. A desktop does that work in a few milliseconds, so running setup() straight
+ *  through leaves the logo gone before the page has painted a single frame.
+ *
+ *  A second rather than the device's half: someone meeting the demo on a web page has not been
+ *  waiting for it to boot and is not looking at it yet, so the logo needs longer to land than it
+ *  does in the hand. */
+static const uint32_t SPLASH_MS = 1000;
+
+/** False until finishBoot() has run, i.e. while only the splash exists. */
+static bool booted = false;
+
+/** When PWR_Loop() is next due. waveshare_loop() runs it every 100 ms and the thresholds in
+ *  PWR_Key.h count those calls, so the cadence is what makes a second mean a second. */
+static uint32_t pwrNext = 0;
+
+/** The rest of main.cpp setup(), the part that happens behind the splash on the device.
+ *
+ *  Called from oas_tick() rather than main() so the logo is on screen for real frames. */
+static void finishBoot()
+{
+    loadCustomImagesFromSpiffs();
+    ui_init();
+    setup_touchscreen_hook();
+    set_brightness(getBrightnessFloat()); // the splash drove the backlight to full
+    simSetup();
+    booted = true;
+}
 
 /** RGBA copy of `fb` for the canvas. LVGL renders RGB565 (what the panel takes); ImageData wants
  *  8-bit RGBA, so the conversion happens once per frame rather than per flush. */
@@ -67,6 +100,20 @@ extern "C"
      *  reports the press; bootButtonFunctionality() decides what it means. */
     EMSCRIPTEN_KEEPALIVE void oas_button(int down) { previewSetBootButton(down != 0); }
 
+    /** The power key: the lower of the two on the case's top right. A short press sleeps, a hold
+     *  past a second shuts down. PWR_Loop() decides which, exactly as it does on the device. */
+    EMSCRIPTEN_KEEPALIVE void oas_power(int down) { previewSetPowerKey(down != 0); }
+
+    /** 0 running, 1 asleep, 2 shut down. The page blanks the panel for either non-zero state, and
+     *  treats the next press after a shutdown as a reboot -- restarting this module, which is what
+     *  waking from deep sleep does on the device. */
+    EMSCRIPTEN_KEEPALIVE int oas_power_state(void) { return previewPowerState(); }
+
+    /** Panel backlight, as a percentage: Set_Backlight()'s own 0..100, not a byte. Scaling the
+     *  canvas by it gives the page the brightness setting in Screen Settings and the power code's
+     *  dim-as-a-warning, both for free. */
+    EMSCRIPTEN_KEEPALIVE int oas_brightness(void) { return (int)previewBacklight(); }
+
     /** A press, a drag or a release, in canvas coordinates. */
     EMSCRIPTEN_KEEPALIVE void oas_pointer(int x, int y, int down)
     {
@@ -99,9 +146,26 @@ extern "C"
             accumMs -= 5.0;
             g_now += 5;
             lv_tick_inc(5);
+
+            if (!booted)
+            {
+                // Only the splash exists yet: there are no screens to loop over, no manifold to
+                // simulate, and no power key either -- the device is busy booting as well, and
+                // onWakeup() would reach for a dialog that has not been built.
+                if (g_now >= SPLASH_MS)
+                    finishBoot();
+                lv_timer_handler();
+                continue;
+            }
+
             if (g_now % 10 == 0)
                 simStep(g_now);
             bootButtonFunctionality(); // loop() calls this every iteration, ahead of the UI
+            if (g_now >= pwrNext)
+            {
+                PWR_Loop(); // waveshare_loop()'s 100 ms cadence, reproduced
+                pwrNext = g_now + 100;
+            }
             screenLoop();
             dialogLoop();
             safetyModeMsgBoxCheck();
@@ -127,17 +191,14 @@ int main(void)
 {
     setvbuf(stdout, nullptr, _IONBF, 0);
 
-    // main.cpp setup(), in the same order, minus the hardware-only steps -- identical to
-    // preview_main.cpp's. board_drivers_init() calls the Lvgl_Init() in preview_platform.cpp,
-    // which creates the offscreen display.
+    // main.cpp setup(), in the same order, minus the hardware-only steps. board_drivers_init()
+    // calls the Lvgl_Init() in preview_platform.cpp, which creates the offscreen display, and
+    // leaves the splash on screen. Everything after it is finishBoot()'s, so the logo gets its
+    // half second of real frames rather than being built over inside this call.
     setupRestSemaphore();
     beginSaveData();
     board_drivers_init();
-    loadCustomImagesFromSpiffs();
-    ui_init();
-    setup_touchscreen_hook();
-    set_brightness(getBrightnessFloat());
-    simSetup();
+    PWR_Init(); // waveshare_init() does this on the device, before the UI comes up
 
     // No main loop: the page drives oas_tick(). Returning from main() leaves the runtime alive
     // (EXIT_RUNTIME is off), so the exported functions stay callable.
