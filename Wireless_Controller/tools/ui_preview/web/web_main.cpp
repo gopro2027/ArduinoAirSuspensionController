@@ -21,12 +21,17 @@
 #include "ui/ui.h"
 #include "utils/touch_lib.h"
 #include "utils/util.h"
+#include "waveshare/PWR_Key.h"
 #include "waveshare/board_driver_util.h"
 
 // Virtual clock, same as the scripted preview: the UI only ever sees time we hand it, so a stalled
 // tab resumes mid-animation instead of jumping.
 static uint32_t g_now = 0;
 uint32_t millis() { return g_now; }
+
+/** When PWR_Loop() is next due. waveshare_loop() runs it every 100 ms and the thresholds in
+ *  PWR_Key.h count those calls, so the cadence is what makes a second mean a second. */
+static uint32_t pwrNext = 0;
 
 /** RGBA copy of `fb` for the canvas. LVGL renders RGB565 (what the panel takes); ImageData wants
  *  8-bit RGBA, so the conversion happens once per frame rather than per flush. */
@@ -67,6 +72,20 @@ extern "C"
      *  reports the press; bootButtonFunctionality() decides what it means. */
     EMSCRIPTEN_KEEPALIVE void oas_button(int down) { previewSetBootButton(down != 0); }
 
+    /** The power key: the lower of the two on the case's top right. A short press sleeps, a hold
+     *  past a second shuts down. PWR_Loop() decides which, exactly as it does on the device. */
+    EMSCRIPTEN_KEEPALIVE void oas_power(int down) { previewSetPowerKey(down != 0); }
+
+    /** 0 running, 1 asleep, 2 shut down. The page blanks the panel for either non-zero state, and
+     *  treats the next press after a shutdown as a reboot -- restarting this module, which is what
+     *  waking from deep sleep does on the device. */
+    EMSCRIPTEN_KEEPALIVE int oas_power_state(void) { return previewPowerState(); }
+
+    /** Panel backlight, as a percentage: Set_Backlight()'s own 0..100, not a byte. Scaling the
+     *  canvas by it gives the page the brightness setting in Screen Settings and the power code's
+     *  dim-as-a-warning, both for free. */
+    EMSCRIPTEN_KEEPALIVE int oas_brightness(void) { return (int)previewBacklight(); }
+
     /** A press, a drag or a release, in canvas coordinates. */
     EMSCRIPTEN_KEEPALIVE void oas_pointer(int x, int y, int down)
     {
@@ -102,6 +121,11 @@ extern "C"
             if (g_now % 10 == 0)
                 simStep(g_now);
             bootButtonFunctionality(); // loop() calls this every iteration, ahead of the UI
+            if (g_now >= pwrNext)
+            {
+                PWR_Loop(); // waveshare_loop()'s 100 ms cadence, reproduced
+                pwrNext = g_now + 100;
+            }
             screenLoop();
             dialogLoop();
             safetyModeMsgBoxCheck();
@@ -133,6 +157,7 @@ int main(void)
     setupRestSemaphore();
     beginSaveData();
     board_drivers_init();
+    PWR_Init(); // waveshare_init() does this on the device, before the UI comes up
     loadCustomImagesFromSpiffs();
     ui_init();
     setup_touchscreen_hook();
