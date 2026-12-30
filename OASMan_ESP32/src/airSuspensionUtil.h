@@ -36,9 +36,7 @@ AuxillaryOutput *getAuxillaryOutput();
 Wheel *getWheel(int i);
 void initializeADS();
 void setupManifold();
-bool isAnyWheelActive();
-bool areAllWheelsStableThisInstant();
-void loadProfileAirUp(int profileIndex);
+void loadProfileAirUp(int profileIndex); // wheel_goal_routine.cpp
 void accessoryWireSetup();
 void accessoryWireLoop();
 void ebrakeWireSetup();
@@ -46,14 +44,14 @@ void ebrakeWireLoop();
 bool isEBrakeOn();
 void notifyKeepAlive();
 bool isVehicleOn();
-bool isVehicleInAStableState();
-bool isVehicleDefinitelyParked(bool requireBothCarOffAndEbrake);
+bool isVehicleInAStableState();                                  // vehicle_state.cpp
+bool isVehicleDefinitelyParked(bool requireBothCarOffAndEbrake); // vehicle_state.cpp
 bool isVehicleOffFor(unsigned long ms);
 bool isEBrakeOnFor(unsigned long ms);
 bool isKeepAliveTimerExpired();
 void batteryVoltageLoop();
 uint16_t getBatteryMilliVolts();
-namespace PressureSensorCalibration
+namespace PressureSensorCalibration // pressure_sensor_calibration.cpp
 {
     void learnPressureSensorsRoutine();
 }

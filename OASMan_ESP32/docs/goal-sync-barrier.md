@@ -1,7 +1,8 @@
 # Wheel goal-routine thread synchronization
 
 How the four wheel tasks stay in step while airing to a target, defined in
-[`OASMan_ESP32/src/components/wheel.cpp`](../src/components/wheel.cpp).
+[`OASMan_ESP32/src/components/wheel_sync.cpp`](../src/components/wheel_sync.cpp) and used by
+`goalRoutine` in [`wheel_goal_routine.cpp`](../src/components/wheel_goal_routine.cpp).
 
 ## Why this exists
 

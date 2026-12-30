@@ -23,9 +23,9 @@ the same operation — **re-fit** — and weights are re-derived from the sample
 | File | Role |
 |---|---|
 | `src/pressureMath.*` | `OffsetModel`: `computeFeatures`, `predict`, `refit` (ridge least squares) + `solveN` |
-| `src/manifoldSaveData.*` | sample files on SPIFFS (`learnData`, `recordLearnSample`), the 4 RAM-only models |
-| `src/airSuspensionUtil.cpp` | `refitModel`/`trainOffsetModels`, `getPredictionOffset` (fade), `getPredictedBagPressure` |
-| `src/components/wheel.cpp` | closed-loop `goalRoutine`; logs samples on close (auto + manual) |
+| `src/aiPressureUtil.*` | sample files on SPIFFS (`learnData`, `recordLearnSample`), the 4 RAM-only models, `refitModel`/`trainOffsetModels`, `getPredictedBagPressure` (fade) |
+| `src/components/wheel_goal_routine.cpp` | closed-loop `goalRoutine`; logs samples on close (auto) |
+| `src/components/wheel_manual_offset_sample.cpp` | logs samples on close (manual valve moves) |
 | `src/tasks/tasks.cpp` | `task_trainAI`: refit all at boot, then refit changed models every 100 ms |
 
 There are **4 models** — up-front, up-rear, down-front, down-rear (both corners of an axle share).
