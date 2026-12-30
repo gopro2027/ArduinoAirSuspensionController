@@ -17,6 +17,10 @@ class AppSettings {
   bool disableControlDriving = false;
   static const String disableControlDrivingKey = '_disableControlDriving';
 
+  /// Demo mode is on (BLEManager.startDemo). Saved so Android Auto starts in it too.
+  bool demoMode = false;
+  static const String demoModeKey = '_demoMode';
+
   /// Selected colour theme, stored as the `ThemePreset.id` (matches the
   /// Wireless_Controller's `ThemePreset` enum values). See lib/theme/app_theme.dart.
   int themePreset = defaultThemePreset;
@@ -34,6 +38,7 @@ class AppSettings {
     required this.showAllBluetoothDevices,
     required this.themePreset,
     this.disableControlDriving = false,
+    this.demoMode = false,
   });
 
   factory AppSettings.fromPrefs(SharedPreferences prefs) {
@@ -47,6 +52,7 @@ class AppSettings {
           prefs.getBool('_showAllBluetoothDevices') ?? false,
       themePreset: prefs.getInt(themePresetKey) ?? defaultThemePreset,
       disableControlDriving: prefs.getBool(disableControlDrivingKey) ?? false,
+      demoMode: prefs.getBool(demoModeKey) ?? false,
     );
   }
 }
@@ -68,5 +74,6 @@ Future<void> loadGlobalSettings() async {
           AppSettings.defaultThemePreset,
       disableControlDriving:
           prefs.getBool(AppSettings.disableControlDrivingKey) ?? false,
+      demoMode: prefs.getBool(AppSettings.demoModeKey) ?? false,
   );
 }

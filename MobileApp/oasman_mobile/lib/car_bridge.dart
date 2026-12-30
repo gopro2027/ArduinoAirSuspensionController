@@ -35,13 +35,16 @@ class CarBridge {
 
   void _push() {
     final connected = _ble.isConnected();
+    final paired = (globalSettings?.pairedManifoldId ?? '').isNotEmpty;
+    final demo = _ble.demoMode ? ' (demo)' : '';
     final state = <String, Object>{
       'connected': connected,
+      'paired': paired,
       'status': !connected
-          ? 'Not connected'
+          ? (paired ? 'Not connected' : 'No manifold paired')
           : _ble.adjustmentInProgress
-              ? 'Adjusting'
-              : 'Connected',
+              ? 'Adjusting$demo'
+              : 'Connected$demo',
       if (connected)
         'pressures': 'FL ${_pressure('frontLeft')}  FR ${_pressure('frontRight')}  '
             'RL ${_pressure('rearLeft')}  RR ${_pressure('rearRight')}',
@@ -64,9 +67,6 @@ class CarBridge {
         return null;
       case 'reconnect':
         if (_ble.isConnected()) return 'Already connected';
-        if ((globalSettings?.pairedManifoldId ?? '').isEmpty) {
-          return 'Pair a manifold in the phone app first';
-        }
         _ble.startScan(); // connects when the paired manifold shows up; no-op if a scan is running
         return null;
       default:

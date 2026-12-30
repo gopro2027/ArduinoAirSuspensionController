@@ -43,13 +43,19 @@ class _BluetoothPopupState extends State<BluetoothPopup> {
                       child: SizedBox(
                         height: screenHeight *
                             0.5, // Dynamisk højde baseret på skærmstørrelse
-                        child: bleManager.connectedDevice == null
+                        child: !bleManager.isConnected()
                             ? _buildDeviceList(bleManager)
                             : _buildConnectedDevice(bleManager),
                       ),
                     ),
                     const SizedBox(height: 10),
-                    if (bleManager.connectedDevice == null)
+                    if (!bleManager.isConnected())
+                      TextButton(
+                        onPressed: bleManager.startDemo,
+                        child: Text("Try demo mode",
+                            style: TextStyle(color: AppTheme.accent(context))),
+                      ),
+                    if (!bleManager.isConnected())
                       ElevatedButton(
                         onPressed: () async {
                           if (bleManager.isScanning) {
@@ -311,9 +317,11 @@ class _BluetoothPopupState extends State<BluetoothPopup> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            bleManager.connectedDevice!.name.isNotEmpty
-                ? bleManager.connectedDevice!.name
-                : bleManager.connectedDevice!.remoteId.str,
+            bleManager.demoMode
+                ? "Demo manifold"
+                : bleManager.connectedDevice!.name.isNotEmpty
+                    ? bleManager.connectedDevice!.name
+                    : bleManager.connectedDevice!.remoteId.str,
             style: const TextStyle(
               color: Colors.white,
               fontSize: 16,
@@ -340,7 +348,9 @@ class _BluetoothPopupState extends State<BluetoothPopup> {
           const SizedBox(height: 10),
           ElevatedButton(
             onPressed: () async {
-              await bleManager.disconnectDevice();
+              bleManager.demoMode
+                  ? bleManager.stopDemo()
+                  : await bleManager.disconnectDevice();
             },
             style: ElevatedButton.styleFrom(
               backgroundColor: AppTheme.accent(context),

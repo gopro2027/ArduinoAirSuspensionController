@@ -8,6 +8,7 @@ import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:oasman_mobile/pages/popup/invalidkey.dart';
 import 'package:permission_handler/permission_handler.dart';
 import "dart:typed_data";
+import 'demo_manifold.dart';
 import 'models/appSettings.dart';
 
 /// OASMan BLE service UUID; filter scans to only show manifold devices.
@@ -226,13 +227,13 @@ class BLEManager extends ChangeNotifier {
   void _scheduleReconnectScan() {
     _reconnectTimer?.cancel();
     if (!_autoReconnectEnabled) return;
-    if (connectedDevice != null) return;
+    if (isConnected()) return;
 
     final pairedId = globalSettings?.pairedManifoldId ?? '';
     if (pairedId.isEmpty) return;
 
     _reconnectTimer = Timer(const Duration(seconds: 5), () {
-      if (connectedDevice == null && _autoReconnectEnabled) {
+      if (!isConnected() && _autoReconnectEnabled) {
         debugPrint('Auto-reconnect: starting scan...');
         startScan();
       }
@@ -422,6 +423,10 @@ class BLEManager extends ChangeNotifier {
 
   /// Valve control is a 4-byte little-endian uint32 (matches Wireless_Controller).
   Future<void> writeValveValue(int value) async {
+    if (_demo != null) {
+      _demo!.valves = value;
+      return;
+    }
     if (valveControlCharacteristic != null) {
       try {
         if (valveControlCharacteristic!.properties.write) {
@@ -605,7 +610,7 @@ class BLEManager extends ChangeNotifier {
   Future<void> startScan() async {
     await requestPermissions();
 
-    if (isScanning) return;
+    if (isScanning || demoMode) return;
 
     _scanSub?.cancel();
     _isScanningStateSub?.cancel();
@@ -694,6 +699,7 @@ class BLEManager extends ChangeNotifier {
       authenticated = false;
       await device.connect(autoConnect: false);
 
+      stopDemo();
       connectedDevice = device;
       notifyListeners();
 
@@ -736,6 +742,7 @@ class BLEManager extends ChangeNotifier {
       authenticated = false;
       await device.connect(autoConnect: false);
 
+      stopDemo();
       connectedDevice = device;
       notifyListeners();
 
@@ -1018,6 +1025,10 @@ class BLEManager extends ChangeNotifier {
 
   /// Send a command to the connected device
   Future<void> sendRestCommand(List<int> command) async {
+    if (_demo != null) {
+      _demo!.handleRest(command);
+      return;
+    }
     if (restCharacteristic != null) {
       try {
         if (restCharacteristic!.properties.write) {
@@ -1034,6 +1045,10 @@ class BLEManager extends ChangeNotifier {
   }
 
   Future<void> sendRestCommandString(List<int> address, String text) async {
+    if (_demo != null) {
+      _demo!.handleRest(address + utf8.encode(text));
+      return;
+    }
     if (restCharacteristic != null) {
       try {
         if (restCharacteristic!.properties.write) {
@@ -1303,7 +1318,51 @@ class BLEManager extends ChangeNotifier {
     ];
   }
 
-  bool isConnected() => connectedDevice != null;
+  bool isConnected() => connectedDevice != null || demoMode;
+
+  DemoManifold? _demo;
+  bool get demoMode => _demo != null;
+
+  /// Runs the whole app against a [DemoManifold] instead of a real one.
+  void startDemo() {
+    if (isConnected()) return;
+    if (isScanning) stopScan();
+    _demo = DemoManifold(
+      onStatus: _handleIncomingData,
+      onRest: (packet) => _handleIncomingRestData(packet, null),
+    );
+    bleBroadcastName = 'Demo';
+    _saveDemoMode(true);
+    _onConnectionCompleted();
+    notifyListeners();
+  }
+
+  void stopDemo() {
+    if (_demo == null) return;
+    _demo!.dispose();
+    _demo = null;
+    // Nothing from the demo may reach a real manifold: configRevision 0 blocks saving until it sends its own config.
+    valveControlValue = 0;
+    configRevision = 0;
+    _lastConfigArgs = null;
+    presetPressures = {};
+    pressureValues = {for (final key in pressureValues.keys) key: '-'};
+    vehicleOn = false;
+    adjustmentInProgress = false;
+    compressorOn = false;
+    manifoldBatteryMilliVolts = 0;
+    updateStatus = '';
+    bleBroadcastName = '';
+    _saveDemoMode(false);
+    notifyListeners();
+    _scheduleReconnectScan();
+  }
+
+  void _saveDemoMode(bool on) {
+    globalSettings?.demoMode = on;
+    SharedPreferences.getInstance()
+        .then((prefs) => prefs.setBool(AppSettings.demoModeKey, on));
+  }
 
   /// Call after mutating config fields from the UI so [Consumer]s rebuild.
   void refreshFromUi() => notifyListeners();
